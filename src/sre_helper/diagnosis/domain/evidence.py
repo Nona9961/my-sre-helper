@@ -10,7 +10,9 @@ class Evidence:
     """一次工具调用返回的结构化测量，是结论可回溯的最小单位。"""
 
     _evidence_id: str  # 证据唯一标识；每次工具调用返回一条
-    _possibly_affected_entity: ManagedObjectSnapshot  # 可能受该证据影响的实体；保存诊断时的状态快照
+    _possibly_affected_entity: (
+        ManagedObjectSnapshot  # 可能受该证据影响的实体；保存诊断时的状态快照
+    )
     _signal: str  # 观测信号（指标名、日志签名或变更项）
     _time_window: TimeDescription  # 测量覆盖的时间窗
     _value: str  # 测量值或观测结果

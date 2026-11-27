@@ -4,6 +4,7 @@ from sre_helper.diagnosis.domain.diag_status import DiagStatus
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis
 from sre_helper.diagnosis.domain.symptom import Symptom
+from sre_helper.diagnosis.domain.time_description import ensure_utc
 
 
 class DiagContext:
@@ -19,11 +20,14 @@ class DiagContext:
     _diag_time: datetime  # 创建时间
     _end_time: datetime | None  # 结案时间
 
-    def __init__(self, context_id: int, symptom: Symptom, create_time: datetime):
+    def __init__(
+        self, context_id: int, symptom: Symptom, create_time: datetime
+    ) -> None:
         if symptom is None:
             raise ValueError("症状不能为空")
         if create_time is None:
             raise ValueError("创建时间不能为空")
+        ensure_utc(create_time, "创建时间")
 
         self._id = context_id
         self._symptom = symptom
@@ -65,6 +69,7 @@ class DiagContext:
             raise ValueError("诊断上下文已结案")
         if end_time is None:
             raise ValueError("结束时间不能为空")
+        ensure_utc(end_time, "结束时间")
         if end_time < self._diag_time:
             raise ValueError("结束时间不能早于创建时间")
         self._status = DiagStatus.CONCLUDED

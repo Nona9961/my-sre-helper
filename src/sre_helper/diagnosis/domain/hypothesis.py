@@ -2,6 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from sre_helper.diagnosis.domain.evidence import Evidence
+from sre_helper.diagnosis.domain.time_description import ensure_utc
 
 
 class HypothesisStatus(StrEnum):
@@ -27,7 +28,9 @@ class Hypothesis:
     _max_falsification_queries: int  # 本假设允许执行的最大否证查询数
     _used_falsification_queries: int  # 已执行的否证查询数
     _tool_calls: int  # 本假设累计的工具调用数，供外层汇总统计
-    _status_changes: list[tuple[HypothesisStatus, str, datetime]]  # 状态变更审计：(状态, 证据 ID, 时间)
+    _status_changes: list[
+        tuple[HypothesisStatus, str, datetime]
+    ]  # 状态变更审计：(状态, 证据 ID, 时间)
 
     def __init__(
         self,
@@ -37,7 +40,7 @@ class Hypothesis:
         expected_evidence: str,
         falsification_condition: str,
         max_falsification_queries: int,
-    ):
+    ) -> None:
         if not statement or not statement.strip():
             raise ValueError("假设陈述不能为空")
         if source_anomaly is None:
@@ -111,6 +114,7 @@ class Hypothesis:
             raise ValueError("状态变更的证据 ID 不能为空")
         if changed_at is None:
             raise ValueError("状态变更时间不能为空")
+        ensure_utc(changed_at, "状态变更时间")
 
         self._conclusion = conclusion.strip()
         self._status = status
