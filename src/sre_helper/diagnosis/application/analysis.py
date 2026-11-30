@@ -1,3 +1,5 @@
+"""诊断分析应用服务：校验 AI 输出并写入诊断上下文。"""
+
 import logging
 
 from sre_helper.diagnosis.application.analysis_contracts import (
@@ -5,9 +7,11 @@ from sre_helper.diagnosis.application.analysis_contracts import (
     AnalysisResult,
     AnalysisStatus,
 )
+from sre_helper.diagnosis.application.budget import InvestigationBudget
 from sre_helper.diagnosis.application.ports import DiagnosisAgent
 from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.evidence import Evidence
+from sre_helper.diagnosis.domain.falsification_query import FalsificationQuery
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis
 
 logger = logging.getLogger(__name__)
@@ -19,6 +23,7 @@ class AnalysisService:
     """把 AI 分析结果校验并落到诊断上下文。"""
 
     def __init__(self, agent: DiagnosisAgent, max_hypotheses: int = 4) -> None:
+        """初始化分析服务：保存诊断代理与假设数量上限。"""
         if agent is None:
             raise ValueError("诊断代理不能为空")
         if max_hypotheses <= 0:
@@ -30,6 +35,7 @@ class AnalysisService:
         self,
         context: DiagContext,
         anchor_evidence_id: str | None = None,
+        budget: InvestigationBudget | None = None,
     ) -> AnalysisResult:
         """分析一次诊断上下文，并把异常与假设写入聚合。"""
         if context is None:
@@ -43,6 +49,7 @@ class AnalysisService:
             evidence=input_evidence,
             max_hypotheses=self._max_hypotheses,
             anchor_evidence=anchor,
+            budget=budget,
         )
         result = await self._agent.analyze(request)
         known_evidence = _unique_evidence(input_evidence + result.collected_evidence)
@@ -68,6 +75,10 @@ class AnalysisService:
                     mechanism=draft.mechanism,
                     expected_evidence=draft.expected_evidence,
                     falsification_condition=draft.falsification_condition,
+                    fastest_falsification_query=_parse_falsification_query(
+                        draft.fastest_falsification_query
+                    ),
+                    confidence=draft.confidence,
                     max_falsification_queries=_DEFAULT_MAX_FALSIFICATION_QUERIES,
                 )
             )
@@ -129,10 +140,21 @@ class AnalysisService:
                     f"假设必须锚定本次异常证据: {draft.source_anomaly_evidence_id}"
                 )
             _require_text(draft.statement, "假设陈述")
+            if not 0 <= draft.confidence <= 1:
+                raise ValueError("假设置信度必须在 0 到 1 之间")
             _require_text(draft.mechanism, "假设机制")
             _require_text(draft.expected_evidence, "预期证据")
             _require_text(draft.falsification_condition, "否证条件")
             _require_text(draft.fastest_falsification_query, "最快否证查询")
+
+
+def _parse_falsification_query(raw: str) -> FalsificationQuery | None:
+    """解析最快否证查询；无法解析时返回 None，假设标记为不可验证。"""
+    try:
+        return FalsificationQuery.parse(raw)
+    except ValueError as error:
+        logger.warning("最快否证查询不可执行，假设标记为不可验证: %s", error)
+        return None
 
 
 def _select_anchor(

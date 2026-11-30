@@ -1,3 +1,5 @@
+"""RCAEval case 数据读取工具。"""
+
 import csv
 import logging
 import re
@@ -31,6 +33,7 @@ class RCAEvalCaseToolkit:
     def __init__(
         self, case_path: str | Path, standard_window_seconds: int = 600
     ) -> None:
+        """加载并校验 RCAEval case 目录。"""
         self._case_path = Path(case_path).resolve()
         if not self._case_path.is_dir():
             raise ValueError(f"RCAEval case 目录不存在: {self._case_path}")
@@ -282,16 +285,19 @@ class RCAEvalCaseToolkit:
         ]
 
     def _window(self) -> tuple[int, int]:
+        """返回以注入时间为中心的标准查询时间窗（秒）。"""
         return (
             self._inject_time - self._standard_window_seconds,
             self._inject_time + self._standard_window_seconds,
         )
 
     def _standard_window(self) -> dict[str, int]:
+        """把标准查询时间窗格式化为 start/end 字典。"""
         start, end = self._window()
         return {"start": start, "end": end}
 
     def _resolve_window(self, start: int | None, end: int | None) -> tuple[int, int]:
+        """解析查询时间窗：缺省取标准窗，并校验顺序与 1 小时上限。"""
         default_start, default_end = self._window()
         start_time = default_start if start is None else int(start)
         end_time = default_end if end is None else int(end)
@@ -302,6 +308,7 @@ class RCAEvalCaseToolkit:
         return start_time, end_time
 
     def _candidate_services(self) -> list[str]:
+        """从指标列名解析候选服务名并排序。"""
         services = {
             _metric_service(name)
             for name in self._metric_columns
@@ -349,6 +356,7 @@ def _parse_case_identity(
 
 
 def _read_inject_time(case_path: Path) -> int:
+    """读取 case 的 inject_time.txt，返回整数秒时间戳。"""
     inject_file = case_path / "inject_time.txt"
     if not inject_file.is_file():
         raise ValueError(f"case 缺少 inject_time.txt: {case_path}")
@@ -360,6 +368,7 @@ def _read_inject_time(case_path: Path) -> int:
 
 
 def _select_first_file(case_path: Path, names: tuple[str, ...]) -> Path | None:
+    """按候选文件名返回 case 目录中第一个存在的文件。"""
     for name in names:
         candidate = case_path / name
         if candidate.is_file():
@@ -368,6 +377,7 @@ def _select_first_file(case_path: Path, names: tuple[str, ...]) -> Path | None:
 
 
 def _read_metric_columns(path: Path) -> tuple[str, ...]:
+    """读取指标 CSV 表头，校验 time 列并返回指标列名。"""
     with path.open("r", encoding="utf-8-sig", newline="") as file:
         reader = csv.reader(file)
         try:
@@ -381,6 +391,7 @@ def _read_metric_columns(path: Path) -> tuple[str, ...]:
 
 
 def _has_data_rows(path: Path) -> bool:
+    """判断 CSV 除表头外是否至少有一行非空数据。"""
     with path.open("r", encoding="utf-8-sig", newline="") as file:
         reader = csv.reader(file)
         next(reader, None)
@@ -391,10 +402,12 @@ def _has_data_rows(path: Path) -> bool:
 
 
 def _metric_service(name: str) -> str:
+    """从 {service}_{metric} 形式的指标名解析服务名。"""
     return name.split("_", 1)[0] if "_" in name else ""
 
 
 def _service_matches(candidate: str, expected: str) -> bool:
+    """比较服务名，忽略大小写与连字符差异。"""
     candidate_text = candidate.strip().lower()
     expected_text = expected.strip().lower()
     if candidate_text == expected_text:
@@ -403,6 +416,7 @@ def _service_matches(candidate: str, expected: str) -> bool:
 
 
 def _parse_epoch_seconds(raw: Any) -> int | None:
+    """把秒、毫秒或纳秒时间戳规范化为整数秒；非法值返回 None。"""
     if raw is None or not str(raw).strip():
         return None
     try:
@@ -417,6 +431,7 @@ def _parse_epoch_seconds(raw: Any) -> int | None:
 
 
 def _parse_log_timestamp(row: dict[str, Any], inject_time: int) -> int | None:
+    """解析日志时间：优先纳秒时间戳，否则按 HH:MM[:SS] 结合注入日期。"""
     raw = row.get("timestamp")
     if raw is None or not str(raw).strip():
         raw = row.get("time")
@@ -442,6 +457,7 @@ def _parse_log_timestamp(row: dict[str, Any], inject_time: int) -> int | None:
 
 
 def _parse_trace_timestamp(row: dict[str, Any]) -> int | None:
+    """解析 trace 开始时间：优先 startTimeMillis，回退 time。"""
     raw = row.get("startTimeMillis")
     if raw is None or not str(raw).strip():
         return _parse_epoch_seconds(row.get("time"))
@@ -452,6 +468,7 @@ def _parse_trace_timestamp(row: dict[str, Any]) -> int | None:
 
 
 def _parse_float(raw: Any) -> float | None:
+    """解析浮点数；空值或非法值返回 None。"""
     if raw is None or not str(raw).strip():
         return None
     try:
@@ -461,6 +478,7 @@ def _parse_float(raw: Any) -> float | None:
 
 
 def _stats(values: list[float]) -> dict[str, Any]:
+    """计算一组数值的均值、最小、最大与样本数。"""
     if not values:
         return {"mean": None, "min": None, "max": None, "samples": 0}
     return {
@@ -474,6 +492,7 @@ def _stats(values: list[float]) -> dict[str, Any]:
 def _bucket_samples(
     samples: list[tuple[int, float]], start: int, end: int, points: int
 ) -> list[dict[str, Any]]:
+    """把时间序列按等宽分桶，返回每桶均值、最大值与样本数。"""
     if not samples:
         return []
     width = max((end - start) / points, 1)
@@ -500,6 +519,7 @@ def _bucket_samples(
 
 
 def _percentile(values: list[float], percentile: int) -> float | None:
+    """按最近秩法计算分位数；空列表返回 None。"""
     if not values:
         return None
     index = max(0, min(len(values) - 1, int(len(values) * percentile / 100) - 1))
@@ -507,10 +527,12 @@ def _percentile(values: list[float], percentile: int) -> float | None:
 
 
 def _format_epoch(value: int) -> str:
+    """把整数秒时间戳格式化为 UTC ISO 字符串。"""
     return datetime.fromtimestamp(value, tz=UTC).isoformat()
 
 
 def _mask_message(message: str) -> str:
+    """把日志消息中的时间、ID 与数字替换为占位符，生成模板。"""
     text = re.sub(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?",
         "<TIMESTAMP>",
@@ -522,10 +544,12 @@ def _mask_message(message: str) -> str:
 
 
 def _extract_trace_ids(message: str) -> list[str]:
+    """从日志消息中提取 16~32 位十六进制 trace ID。"""
     return re.findall(r"\b[0-9a-fA-F]{16,32}\b", message)
 
 
 def _is_error_status(value: Any) -> bool:
+    """判断 trace 状态码是否表示错误。"""
     text = str(value or "").strip().lower()
     if not text:
         return False

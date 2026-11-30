@@ -1,3 +1,5 @@
+"""诊断上下文状态枚举。"""
+
 from enum import StrEnum
 
 

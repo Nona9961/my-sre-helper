@@ -1,3 +1,5 @@
+"""假设验证输出的 Pydantic 结构。"""
+
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field

@@ -1,3 +1,5 @@
+"""诊断代理与假设验证端口协议。"""
+
 from typing import Protocol
 
 from sre_helper.diagnosis.application.analysis_contracts import (

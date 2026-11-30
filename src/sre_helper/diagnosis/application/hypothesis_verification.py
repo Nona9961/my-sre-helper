@@ -1,6 +1,9 @@
+"""假设验证应用服务。"""
+
 import logging
 from datetime import UTC, datetime
 
+from sre_helper.diagnosis.application.budget import InvestigationBudget
 from sre_helper.diagnosis.application.ports import HypothesisVerifier
 from sre_helper.diagnosis.application.verification_contracts import (
     HypothesisVerificationRequest,
@@ -16,11 +19,16 @@ class HypothesisVerificationService:
     """编排单条假设的独立验证会话，并把结果写回假设。"""
 
     def __init__(self, verifier: HypothesisVerifier) -> None:
+        """初始化假设验证服务。"""
         if verifier is None:
             raise ValueError("假设验证器不能为空")
         self._verifier = verifier
 
-    async def verify(self, hypothesis: Hypothesis) -> HypothesisVerificationResult:
+    async def verify(
+        self,
+        hypothesis: Hypothesis,
+        budget: InvestigationBudget | None = None,
+    ) -> HypothesisVerificationResult:
         """验证一条假设并收敛其状态。"""
         if hypothesis is None:
             raise ValueError("假设不能为空")
@@ -28,6 +36,22 @@ class HypothesisVerificationService:
             raise ValueError("只有 open 状态的假设可以验证")
 
         source_evidence_id = hypothesis.source_anomaly().evidence_id()
+        if not hypothesis.is_verifiable():
+            result = HypothesisVerificationResult(
+                status=HypothesisStatus.INCONCLUSIVE,
+                conclusion="假设不可验证：最快否证查询无法解析",
+                evidence_ids=(),
+                reasoning_summary="缺少可执行的最快否证查询，按规则排除出候选集",
+            )
+            hypothesis.conclude(
+                result.conclusion,
+                result.status,
+                source_evidence_id,
+                datetime.now(UTC),
+            )
+            logger.info("假设验证跳过：不可验证")
+            return result
+
         if not hypothesis.can_run_falsification_query():
             result = HypothesisVerificationResult(
                 status=HypothesisStatus.INCONCLUSIVE,
@@ -53,6 +77,7 @@ class HypothesisVerificationService:
             remaining_falsification_queries=(
                 hypothesis.remaining_falsification_queries()
             ),
+            budget=budget,
         )
         result = await self._verifier.verify(request)
         known_evidence = _unique_evidence(evidence + result.collected_evidence)

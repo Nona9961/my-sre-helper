@@ -1,3 +1,5 @@
+"""FastAPI 应用入口。"""
+
 import agentscope
 from fastapi import FastAPI
 

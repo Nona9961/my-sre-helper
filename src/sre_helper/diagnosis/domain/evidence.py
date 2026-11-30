@@ -1,3 +1,5 @@
+"""证据值对象与信号类型。"""
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum

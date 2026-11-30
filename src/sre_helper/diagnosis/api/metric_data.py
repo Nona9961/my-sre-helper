@@ -1,3 +1,5 @@
+"""指标快照模型与 CSV/JSON 读取。"""
+
 import csv
 import io
 import json
@@ -131,6 +133,7 @@ def read_metric_json(payload: Mapping[str, Any], source_ref: str) -> MetricSnaps
 
 
 def _read_csv(text: str, source_ref: str) -> MetricSnapshot:
+    """解析 CSV 指标文本为 MetricSnapshot；缺测值保留为 None。"""
     reader = csv.reader(io.StringIO(text))
     try:
         header = next(reader)

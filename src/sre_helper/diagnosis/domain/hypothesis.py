@@ -1,7 +1,10 @@
+"""假设实体、状态机与证据台账。"""
+
 from datetime import datetime
 from enum import StrEnum
 
 from sre_helper.diagnosis.domain.evidence import Evidence
+from sre_helper.diagnosis.domain.falsification_query import FalsificationQuery
 from sre_helper.diagnosis.domain.time_description import ensure_utc
 
 
@@ -22,6 +25,10 @@ class Hypothesis:
     _mechanism: str  # 假设成立时的因果机制
     _expected_evidence: str  # 若假设成立，预期可观测到的证据
     _falsification_condition: str  # 能排除该假设的测量条件
+    _fastest_falsification_query: (
+        FalsificationQuery | None
+    )  # 最快否证查询；不可解析时为空
+    _confidence: float  # AI 给出的假设置信度，0~1
     _status: HypothesisStatus  # 假设当前状态
     _evidence: list[Evidence]  # 该假设的调查证据台账
     _conclusion: str | None  # 假设收敛后的结论摘要；未收敛时为空
@@ -39,8 +46,11 @@ class Hypothesis:
         mechanism: str,
         expected_evidence: str,
         falsification_condition: str,
+        fastest_falsification_query: FalsificationQuery | None,
+        confidence: float,
         max_falsification_queries: int,
     ) -> None:
+        """创建一条 open 状态的假设并初始化证据台账与预算。"""
         if not statement or not statement.strip():
             raise ValueError("假设陈述不能为空")
         if source_anomaly is None:
@@ -51,6 +61,8 @@ class Hypothesis:
             raise ValueError("预期证据不能为空")
         if not falsification_condition or not falsification_condition.strip():
             raise ValueError("否证条件不能为空")
+        if not 0 <= confidence <= 1:
+            raise ValueError("假设置信度必须在 0 到 1 之间")
         if max_falsification_queries <= 0:
             raise ValueError("否证查询预算必须大于 0")
 
@@ -59,6 +71,8 @@ class Hypothesis:
         self._mechanism = mechanism.strip()
         self._expected_evidence = expected_evidence.strip()
         self._falsification_condition = falsification_condition.strip()
+        self._fastest_falsification_query = fastest_falsification_query
+        self._confidence = float(confidence)
         self._status = HypothesisStatus.OPEN
         self._evidence = []
         self._conclusion = None
@@ -87,6 +101,18 @@ class Hypothesis:
         """排除该假设的测量条件。"""
         return self._falsification_condition
 
+    def fastest_falsification_query(self) -> FalsificationQuery | None:
+        """最快否证查询；无法解析时为空。"""
+        return self._fastest_falsification_query
+
+    def is_verifiable(self) -> bool:
+        """假设是否具备可执行的最快否证查询。"""
+        return self._fastest_falsification_query is not None
+
+    def confidence(self) -> float:
+        """假设置信度。"""
+        return self._confidence
+
     def status(self) -> HypothesisStatus:
         """假设当前状态。"""
         return self._status
@@ -94,6 +120,13 @@ class Hypothesis:
     def evidence(self) -> tuple[Evidence, ...]:
         """该假设的证据台账。"""
         return tuple(self._evidence)
+
+    def supporting_evidence_ids(self) -> tuple[str, ...]:
+        """该假设可引用的证据 ID：优先台账，台账为空时退回锚点异常。"""
+        ids = [evidence.evidence_id() for evidence in self._evidence]
+        if not ids:
+            ids.append(self._source_anomaly.evidence_id())
+        return tuple(dict.fromkeys(ids))
 
     def conclusion(self) -> str | None:
         """假设收敛后的结论摘要。"""

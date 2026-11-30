@@ -1,3 +1,5 @@
+"""受管对象快照值对象。"""
+
 from dataclasses import dataclass
 from typing import Self
 

@@ -1,3 +1,5 @@
+"""调查编排服务工厂。"""
+
 from pathlib import Path
 
 from sre_helper.diagnosis.application.analysis import AnalysisService

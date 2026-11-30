@@ -1,5 +1,8 @@
+"""假设验证请求与结果契约。"""
+
 from dataclasses import dataclass
 
+from sre_helper.diagnosis.application.budget import InvestigationBudget
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis, HypothesisStatus
 
@@ -11,6 +14,7 @@ class HypothesisVerificationRequest:
     hypothesis: Hypothesis
     evidence: tuple[Evidence, ...]
     remaining_falsification_queries: int
+    budget: InvestigationBudget | None = None
 
 
 @dataclass(frozen=True)

@@ -6,11 +6,13 @@ SRE 调查代理的 Python 实现：从症状出发，按“AI 判断异常 → 
 
 - 指标入口：离线指标文件 / RCAEval case 目录 / 推送指标 → `Symptom` + `Evidence`；
 - AI 分析：DeepSeek 判断异常，生成最多 4 条可证伪假设；
-- 假设补采：验证会话通过 AgentScope 工具按需查询 metric / log / trace，工具 Evidence 写入假设台账并计入否证查询预算（生产数据源适配器待接入）；
+- 假设补采：验证会话通过 AgentScope 工具按需查询 metric / log / trace，工具 Evidence 写入假设台账并计入否证查询预算（生产数据源适配器待接入）；验证会话首条工具调用强制匹配最快否证查询；
+- 初始拓面：不做独立采集编排，由 AI 在分析会话中按需调用只读工具完成；
 - 假设验证：每条假设使用独立 AgentScope 会话，输出 `supported` / `rejected` / `inconclusive`；
-- 调查编排：`created → collecting → analyzing → concluded`。
+- 调查编排：`created → collecting → analyzing → concluded`；调查级预算为总工具调用 ≤15、总时长 ≤120 秒，预算耗尽由工具中间件硬拒绝并标记 `budget_exhausted`；
+- 结论与简报：结案后由 `DiagContext` 派生候选根因、未排除项与整体置信度，`render_brief()` 输出每条结论带 `evidence_id` 的简报。
 
-当前未接入：生产日志/链路数据源适配器、初始拓面采集工具、完整结论对象与简报、持久化、HTTP 路由。
+当前未接入：生产日志/链路数据源适配器、持久化、HTTP 路由。
 
 ## 运行
 
@@ -34,6 +36,7 @@ import asyncio
 from pathlib import Path
 
 from sre_helper.diagnosis.api.metric_entry import ingest_offline_file
+from sre_helper.diagnosis.domain.conclusion import render_brief
 from sre_helper.diagnosis.infra.investigation_factory import (
     create_investigation_orchestration_service,
 )
@@ -48,6 +51,7 @@ async def main() -> None:
     service = create_investigation_orchestration_service()
     result = await service.investigate(context_id=1, symptom=symptom)
     print(result.context.status().value)
+    print(render_brief(result.conclusion))
 
 
 asyncio.run(main())

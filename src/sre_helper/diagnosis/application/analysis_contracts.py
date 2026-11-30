@@ -1,6 +1,9 @@
+"""AI 分析的请求与结果契约。"""
+
 from dataclasses import dataclass
 from enum import StrEnum
 
+from sre_helper.diagnosis.application.budget import InvestigationBudget
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.symptom import Symptom
 
@@ -20,6 +23,7 @@ class AnalysisRequest:
     evidence: tuple[Evidence, ...]
     max_hypotheses: int = 4
     anchor_evidence: Evidence | None = None
+    budget: InvestigationBudget | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,7 @@ class HypothesisDraft:
 
     statement: str
     source_anomaly_evidence_id: str
+    confidence: float
     mechanism: str
     expected_evidence: str
     falsification_condition: str

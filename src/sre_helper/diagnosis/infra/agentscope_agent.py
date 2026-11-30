@@ -1,3 +1,5 @@
+"""基于 AgentScope 的诊断分析代理与 DeepSeek 模型工厂。"""
+
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -5,6 +7,7 @@ from pathlib import Path
 from agentscope.agent import Agent
 from agentscope.credential import DeepSeekCredential
 from agentscope.message import UserMsg
+from agentscope.middleware import MiddlewareBase
 from agentscope.model import DeepSeekChatModel
 from agentscope.tool import Toolkit
 from pydantic import SecretStr
@@ -25,6 +28,9 @@ from sre_helper.diagnosis.infra.prompts import (
     build_tool_analysis_prompt,
 )
 from sre_helper.diagnosis.infra.schemas import AnalysisResultSchema
+from sre_helper.diagnosis.infra.tool_budget_middleware import (
+    ToolCallBudgetMiddleware,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,7 @@ class AgentScopeDiagnosisAgent:
         toolkit: Toolkit | None = None,
         evidence_provider: Callable[[], tuple[Evidence, ...]] | None = None,
     ) -> None:
+        """初始化诊断分析代理。"""
         if model is None:
             raise ValueError("DeepSeek 模型不能为空")
         if system_prompt is None:
@@ -59,11 +66,17 @@ class AgentScopeDiagnosisAgent:
         if request is None:
             raise ValueError("分析请求不能为空")
 
+        middlewares: list[MiddlewareBase] | None = (
+            [ToolCallBudgetMiddleware(request.budget)]
+            if request.budget is not None
+            else None
+        )
         agent = Agent(
             name="diagnosis-analysis",
             system_prompt=self._system_prompt,
             model=self._model,
             toolkit=self._toolkit,
+            middlewares=middlewares,
         )
         message = UserMsg(
             name="diagnosis-orchestrator",
@@ -129,6 +142,7 @@ def _to_analysis_result(
             HypothesisDraft(
                 statement=item.statement,
                 source_anomaly_evidence_id=item.source_anomaly_evidence_id,
+                confidence=item.confidence,
                 mechanism=item.mechanism,
                 expected_evidence=item.expected_evidence,
                 falsification_condition=item.falsification_condition,

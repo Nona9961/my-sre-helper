@@ -1,3 +1,5 @@
+"""离线与推送指标的统一入口。"""
+
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path

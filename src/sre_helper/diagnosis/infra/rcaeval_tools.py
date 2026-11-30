@@ -1,3 +1,5 @@
+"""RCAEval case 的 AgentScope 工具封装。"""
+
 import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +22,7 @@ class RCAEvalAgentToolkit:
     """把 RCAEvalCaseToolkit 包装成 AgentScope 只读工具，并记录工具证据。"""
 
     def __init__(self, case_path: str | Path) -> None:
+        """加载 case 并构造只读工具集。"""
         self._case_path = Path(case_path).resolve()
         self._case = RCAEvalCaseToolkit(self._case_path)
         self._evidence: list[Evidence] = []
@@ -266,9 +269,11 @@ class RCAEvalAgentToolkit:
         )
 
     def _case_name(self) -> str:
+        """返回当前 case 目录名，用作证据来源标识。"""
         return self._case_path.name
 
     def _case_window(self, start: int | None, end: int | None) -> tuple[int, int]:
+        """解析查询窗口；未显式指定时使用 case 标准窗口。"""
         if start is None or end is None:
             window = self._case.describe_case()["standard_window"]
             return int(window["start"]), int(window["end"])
@@ -283,17 +288,20 @@ def _evidence_id(
     end: int,
     signature: str,
 ) -> str:
+    """按 case、信号与时间窗生成稳定的证据 ID。"""
     fingerprint = f"{case_name}|{signal_kind}|{signal}|{start}|{end}|{signature}"
     return "ev-" + hashlib.sha1(fingerprint.encode("utf-8")).hexdigest()[:16]
 
 
 def _format_number(value: float | None) -> str:
+    """格式化数值；None 显示为无数据。"""
     if value is None:
         return "无数据"
     return f"{value:.6g}"
 
 
 def _format_deviation(before: float | None, after: float | None) -> str:
+    """格式化故障前后均值偏离描述。"""
     if before is None or after is None:
         return "基线或窗口数据缺失"
     return f"故障前均值 {_format_number(before)}，故障后均值 {_format_number(after)}"

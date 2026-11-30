@@ -1,3 +1,5 @@
+"""DeepSeek 环境配置读取。"""
+
 from dataclasses import dataclass
 from pathlib import Path
 

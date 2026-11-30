@@ -1,3 +1,5 @@
+"""症状值对象与报告渠道。"""
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum

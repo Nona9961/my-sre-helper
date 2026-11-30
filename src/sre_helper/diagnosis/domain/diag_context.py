@@ -1,10 +1,13 @@
+"""诊断上下文聚合根。"""
+
 from datetime import datetime
 
+from sre_helper.diagnosis.domain.conclusion import CandidateRootCause, Conclusion
 from sre_helper.diagnosis.domain.diag_status import DiagStatus
 from sre_helper.diagnosis.domain.evidence import Evidence
-from sre_helper.diagnosis.domain.hypothesis import Hypothesis
+from sre_helper.diagnosis.domain.hypothesis import Hypothesis, HypothesisStatus
 from sre_helper.diagnosis.domain.symptom import Symptom
-from sre_helper.diagnosis.domain.time_description import ensure_utc
+from sre_helper.diagnosis.domain.time_description import TimeDescription, ensure_utc
 
 
 class DiagContext:
@@ -18,12 +21,14 @@ class DiagContext:
     _hypotheses: list[Hypothesis]  # 假设集合
     _anomalies: list[Evidence]  # 已定位为异常的证据集合
     _evidences: list[Evidence]  # 本次调查已收集的测量证据
-    _diag_time: datetime  # 创建时间
-    _end_time: datetime | None  # 结案时间
+    _diagnosis_time: (
+        TimeDescription  # 诊断时间描述：创建时只有起始时间，结案后包含结束时间
+    )
 
     def __init__(
         self, context_id: int, symptom: Symptom, create_time: datetime
     ) -> None:
+        """创建诊断上下文并初始化空集合与 created 状态。"""
         if symptom is None:
             raise ValueError("症状不能为空")
         if create_time is None:
@@ -36,8 +41,7 @@ class DiagContext:
         self._hypotheses = []
         self._anomalies = []
         self._evidences = []
-        self._diag_time = create_time
-        self._end_time = None
+        self._diagnosis_time = TimeDescription.only_start_time(create_time)
 
     def context_id(self) -> int:
         """诊断上下文 ID。"""
@@ -46,6 +50,10 @@ class DiagContext:
     def symptom(self) -> Symptom:
         """本次诊断的症状。"""
         return self._symptom
+
+    def diagnosis_time(self) -> TimeDescription:
+        """诊断时间描述：创建时只有起始时间，结案后包含结束时间。"""
+        return self._diagnosis_time
 
     def status(self) -> DiagStatus:
         """诊断上下文当前状态。"""
@@ -106,7 +114,50 @@ class DiagContext:
         if end_time is None:
             raise ValueError("结束时间不能为空")
         ensure_utc(end_time, "结束时间")
-        if end_time < self._diag_time:
-            raise ValueError("结束时间不能早于创建时间")
+        if end_time <= self._diagnosis_time.start:
+            raise ValueError("结束时间必须晚于创建时间")
+        self._diagnosis_time = self._diagnosis_time.end_time(end_time)
         self._status = DiagStatus.CONCLUDED
-        self._end_time = end_time
+
+    def build_conclusion(self) -> Conclusion:
+        """由已结案上下文派生结论：仅 supported 假设进入有序候选根因。"""
+        if self._status is not DiagStatus.CONCLUDED:
+            raise ValueError("只有已结案的诊断上下文可以生成结论")
+
+        supported = [
+            (index, hypothesis)
+            for index, hypothesis in enumerate(self._hypotheses)
+            if hypothesis.status() is HypothesisStatus.SUPPORTED
+        ]
+        supported.sort(key=lambda item: (-item[1].confidence(), item[0]))
+        root_causes = tuple(
+            CandidateRootCause.create(
+                statement=hypothesis.statement(),
+                entity=hypothesis.source_anomaly().possibly_affected_entity(),
+                confidence=hypothesis.confidence(),
+                evidence_ids=hypothesis.supporting_evidence_ids(),
+            )
+            for _, hypothesis in supported
+        )
+        unresolved = tuple(
+            hypothesis
+            for hypothesis in self._hypotheses
+            if hypothesis.status()
+            in {HypothesisStatus.OPEN, HypothesisStatus.INCONCLUSIVE}
+        )
+        overall_confidence = max(
+            (hypothesis.confidence() for _, hypothesis in supported), default=0.0
+        )
+        recommended_actions = tuple(
+            f"核查 {hypothesis.source_anomaly().possibly_affected_entity().name()} 的 "
+            f"{hypothesis.source_anomaly().signal()} 异常并确认根因"
+            for _, hypothesis in supported
+        )
+        return Conclusion.create(
+            anomalies=self._anomalies,
+            hypotheses=self._hypotheses,
+            root_causes=root_causes,
+            recommended_actions=recommended_actions,
+            confidence=overall_confidence,
+            unresolved=unresolved,
+        )

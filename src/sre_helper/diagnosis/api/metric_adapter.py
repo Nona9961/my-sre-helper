@@ -1,3 +1,5 @@
+"""指标快照到症状与证据的适配器。"""
+
 import hashlib
 import statistics
 from datetime import datetime

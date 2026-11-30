@@ -1,3 +1,5 @@
+"""受管对象聚合与类型。"""
+
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Self
@@ -53,7 +55,9 @@ class ManagedObject:
         )
 
     def __eq__(self, other: object) -> bool:
+        """按对象身份比较相等性。"""
         return self.is_same_object(other)
 
     def __hash__(self) -> int:
+        """按对象类型与 ID 生成哈希。"""
         return hash((self._object_type, self._object_id))
