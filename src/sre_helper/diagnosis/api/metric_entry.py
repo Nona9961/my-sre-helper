@@ -10,56 +10,10 @@ from sre_helper.diagnosis.api.metric_data import (
     read_metric_json,
     read_metric_text,
 )
-from sre_helper.diagnosis.application.investigation import start_investigation
-from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.managed_object_snapshot import ManagedObjectSnapshot
 from sre_helper.diagnosis.domain.symptom import Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
 from sre_helper.managed_object.domain.managed_object import ManagedObjectType
-
-
-def start_from_offline_file(
-    path: str | Path,
-    affected_object_name: str,
-    context_id: int,
-    report_content: str | None = None,
-    object_type: ManagedObjectType = ManagedObjectType.SERVICE,
-    report_time: TimeDescription | None = None,
-) -> DiagContext:
-    """离线入口：读取指标文件后生成诊断上下文。"""
-    return start_investigation(
-        context_id=context_id,
-        symptom=ingest_offline_file(
-            path=path,
-            affected_object_name=affected_object_name,
-            report_content=report_content,
-            object_type=object_type,
-            report_time=report_time,
-        ),
-    )
-
-
-def start_from_pushed_metrics(
-    payload: str | Mapping[str, Any],
-    affected_object_name: str,
-    context_id: int,
-    report_content: str | None = None,
-    object_type: ManagedObjectType = ManagedObjectType.SERVICE,
-    report_time: TimeDescription | None = None,
-    source_ref: str = "push://metrics",
-) -> DiagContext:
-    """网络推送入口：接收推送指标后生成诊断上下文。"""
-    return start_investigation(
-        context_id=context_id,
-        symptom=ingest_push(
-            payload=payload,
-            affected_object_name=affected_object_name,
-            report_content=report_content,
-            object_type=object_type,
-            report_time=report_time,
-            source_ref=source_ref,
-        ),
-    )
 
 
 def ingest_offline_file(
@@ -159,12 +113,20 @@ def _adapt(
 
 
 def _select_metrics_file(case_dir: Path) -> Path:
-    """优先读 simple_data.csv（已换算指标），没有再读 data.csv（原始计数器）。"""
-    for file_name in ("simple_data.csv", "data.csv"):
+    """按处理程度选择指标文件：simple_metrics / simple_data 优先。"""
+    for file_name in (
+        "simple_metrics.csv",
+        "simple_data.csv",
+        "metrics.csv",
+        "data.csv",
+    ):
         candidate = case_dir / file_name
         if candidate.is_file():
             return candidate
-    raise ValueError(f"指标目录缺少指标文件（simple_data.csv / data.csv）: {case_dir}")
+    raise ValueError(
+        "指标目录缺少指标文件"
+        f"（simple_metrics.csv / simple_data.csv / metrics.csv / data.csv）: {case_dir}"
+    )
 
 
 def _case_report_time(case_dir: Path, snapshot: MetricSnapshot) -> TimeDescription:

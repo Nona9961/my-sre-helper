@@ -3,7 +3,7 @@ import statistics
 from datetime import datetime
 
 from sre_helper.diagnosis.api.metric_data import MetricSnapshot
-from sre_helper.diagnosis.domain.evidence import Evidence
+from sre_helper.diagnosis.domain.evidence import Evidence, SignalKind
 from sre_helper.diagnosis.domain.managed_object_snapshot import ManagedObjectSnapshot
 from sre_helper.diagnosis.domain.symptom import ReportChannel, Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
@@ -123,6 +123,7 @@ def _to_evidence(
             object_type=object_type,
             name=entity_name,
         ),
+        signal_kind=SignalKind.METRIC,
         signal=metric_name,
         time_window=time_window,
         value=(

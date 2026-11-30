@@ -67,6 +67,42 @@ class Hypothesis:
         self._tool_calls = 0
         self._status_changes = []
 
+    def statement(self) -> str:
+        """假设陈述。"""
+        return self._statement
+
+    def source_anomaly(self) -> Evidence:
+        """触发该假设的异常证据。"""
+        return self._source_anomaly
+
+    def mechanism(self) -> str:
+        """假设成立时的因果机制。"""
+        return self._mechanism
+
+    def expected_evidence(self) -> str:
+        """假设成立时预期可观测到的证据。"""
+        return self._expected_evidence
+
+    def falsification_condition(self) -> str:
+        """排除该假设的测量条件。"""
+        return self._falsification_condition
+
+    def status(self) -> HypothesisStatus:
+        """假设当前状态。"""
+        return self._status
+
+    def evidence(self) -> tuple[Evidence, ...]:
+        """该假设的证据台账。"""
+        return tuple(self._evidence)
+
+    def conclusion(self) -> str | None:
+        """假设收敛后的结论摘要。"""
+        return self._conclusion
+
+    def remaining_falsification_queries(self) -> int:
+        """剩余否证查询预算。"""
+        return self._max_falsification_queries - self._used_falsification_queries
+
     def add_evidence(self, evidence: Evidence) -> None:
         """把一次测量纳入该假设的证据台账。"""
         if evidence is None:

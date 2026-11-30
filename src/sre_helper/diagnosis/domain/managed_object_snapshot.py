@@ -37,3 +37,15 @@ class ManagedObjectSnapshot:
             _object_type=object_type,
             _name=name.strip(),
         )
+
+    def object_id(self) -> str:
+        """受管对象唯一标识。"""
+        return self._object_id
+
+    def object_type(self) -> ManagedObjectType:
+        """受管对象类型。"""
+        return self._object_type
+
+    def name(self) -> str:
+        """受管对象显示名。"""
+        return self._name

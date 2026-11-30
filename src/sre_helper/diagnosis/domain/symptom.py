@@ -63,6 +63,22 @@ class Symptom:
             _evidences=normalized_evidences,
         )
 
+    def report_content(self) -> str:
+        """症状描述或报错信息。"""
+        return self._report_content
+
+    def report_time(self) -> TimeDescription:
+        """症状发生的时间或时间窗口。"""
+        return self._report_time
+
+    def report_channel(self) -> ReportChannel:
+        """症状报告渠道。"""
+        return self._report_channel
+
+    def managed_object_snapshot(self) -> ManagedObjectSnapshot:
+        """受影响实体在诊断创建时刻的状态快照。"""
+        return self._managed_object_snapshot
+
     def is_report_in_natural(self) -> bool:
         """是否由自然语言的方式报告。"""
         return self._report_channel == ReportChannel.NATURAL

@@ -1,0 +1,73 @@
+# sre_helper
+
+SRE 调查代理的 Python 实现：从症状出发，按“AI 判断异常 → 生成可证伪假设 → 逐条独立验证 → 结案”的链路输出诊断结果。默认只读。
+
+## 当前能力
+
+- 指标入口：离线指标文件 / RCAEval case 目录 / 推送指标 → `Symptom` + `Evidence`；
+- AI 分析：DeepSeek 判断异常，生成最多 4 条可证伪假设；
+- 假设补采：验证会话通过 AgentScope 工具按需查询 metric / log / trace，工具 Evidence 写入假设台账并计入否证查询预算（生产数据源适配器待接入）；
+- 假设验证：每条假设使用独立 AgentScope 会话，输出 `supported` / `rejected` / `inconclusive`；
+- 调查编排：`created → collecting → analyzing → concluded`。
+
+当前未接入：生产日志/链路数据源适配器、初始拓面采集工具、完整结论对象与简报、持久化、HTTP 路由。
+
+## 运行
+
+```powershell
+cd sre_helper
+uv sync
+```
+
+在 `sre_helper/.env` 配置以下必填项（只写名称，不写值）：
+
+```text
+DEEPSEEK_API_KEY=...
+DEEPSEEK_BASE_URL=...
+DEEPSEEK_MODEL=...
+```
+
+## 使用示例
+
+```python
+import asyncio
+from pathlib import Path
+
+from sre_helper.diagnosis.api.metric_entry import ingest_offline_file
+from sre_helper.diagnosis.infra.investigation_factory import (
+    create_investigation_orchestration_service,
+)
+
+
+async def main() -> None:
+    symptom = ingest_offline_file(
+        path=Path("datas/RE1-SS/carts_cpu/1"),
+        affected_object_name="carts",
+        report_content="carts 服务 CPU 使用率异常",
+    )
+    service = create_investigation_orchestration_service()
+    result = await service.investigate(context_id=1, symptom=symptom)
+    print(result.context.status().value)
+
+
+asyncio.run(main())
+```
+
+## 检查
+
+```bash
+uv run ruff check src
+uv run ruff format --check src
+uv run python -m compileall -q src
+pyright src
+```
+
+类型检查使用项目根目录的 `pyrightconfig.json`，它指向本地 `.venv`。以上四项检查（含 `pyright src`）是完成改动前必须执行的门槛，不能只跑 ruff 和 compileall。
+
+## 目录
+
+- `src/sre_helper/diagnosis/domain/`：诊断领域对象与状态；
+- `src/sre_helper/diagnosis/application/`：分析、假设验证与调查编排；
+- `src/sre_helper/diagnosis/infra/`：AgentScope / DeepSeek 实现与工厂；
+- `src/sre_helper/diagnosis/api/`：指标入口与适配；
+- `datas/`：离线评测数据。
