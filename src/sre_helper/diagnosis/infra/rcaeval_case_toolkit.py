@@ -138,6 +138,8 @@ class RCAEvalCaseToolkit:
         """按服务、时间窗和正则过滤日志，按消息模板聚合返回。"""
         if not self._has_logs or self._log_file is None:
             raise ValueError("case 没有日志数据")
+        if len(pattern) > 200:
+            raise ValueError("日志过滤表达式长度不能超过 200")
         start_time, end_time = self._resolve_window(start, end)
         regex = re.compile(pattern, re.IGNORECASE) if pattern else None
         limit = max(1, min(limit, 200))

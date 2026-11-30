@@ -57,3 +57,5 @@ class AnalysisResult:
     hypotheses: tuple[HypothesisDraft, ...]
     summary: str
     collected_evidence: tuple[Evidence, ...] = ()
+    context_tokens: int = 0
+    raw_data_bytes: int = 0

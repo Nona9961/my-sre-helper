@@ -52,6 +52,17 @@ class AnalysisService:
             budget=budget,
         )
         result = await self._agent.analyze(request)
+        ratio_text = (
+            f"{result.context_tokens / result.raw_data_bytes:.6f}"
+            if result.raw_data_bytes > 0
+            else "未知（原始数据体积不可得）"
+        )
+        logger.info(
+            "分析上下文体积：tokens=%d，原始数据字节=%d，token/字节=%s",
+            result.context_tokens,
+            result.raw_data_bytes,
+            ratio_text,
+        )
         known_evidence = _unique_evidence(input_evidence + result.collected_evidence)
         self._validate_result(result, request.max_hypotheses, known_evidence)
 

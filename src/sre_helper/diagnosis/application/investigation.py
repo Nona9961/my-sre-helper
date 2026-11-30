@@ -1,11 +1,16 @@
 """调查编排应用服务：推进状态机并串联分析与假设验证。"""
 
+import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sre_helper.diagnosis.application.analysis import AnalysisService
-from sre_helper.diagnosis.application.analysis_contracts import AnalysisResult
+from sre_helper.diagnosis.application.analysis_contracts import (
+    AnalysisResult,
+    AnalysisStatus,
+)
 from sre_helper.diagnosis.application.budget import InvestigationBudget
 from sre_helper.diagnosis.application.hypothesis_verification import (
     HypothesisVerificationService,
@@ -15,6 +20,7 @@ from sre_helper.diagnosis.application.verification_contracts import (
 )
 from sre_helper.diagnosis.domain.conclusion import Conclusion
 from sre_helper.diagnosis.domain.diag_context import DiagContext
+from sre_helper.diagnosis.domain.hypothesis import Hypothesis
 from sre_helper.diagnosis.domain.symptom import Symptom
 
 logger = logging.getLogger(__name__)
@@ -29,6 +35,8 @@ class InvestigationResult:
     verification_results: tuple[HypothesisVerificationResult, ...]
     conclusion: Conclusion
     budget_exhausted: bool
+    context_tokens: int = 0
+    raw_data_bytes: int = 0
 
 
 class InvestigationOrchestrationService:
@@ -61,47 +69,176 @@ class InvestigationOrchestrationService:
         symptom: Symptom,
         anchor_evidence_id: str | None = None,
     ) -> InvestigationResult:
-        """从症状开始执行一次完整调查并返回编排结果。"""
+        """从症状开始执行一次完整调查并返回编排结果；超时按预算耗尽收敛。"""
+        started_at = time.monotonic()
         context = self._create_context(context_id, symptom)
         budget = InvestigationBudget(
             max_tool_calls=self._max_tool_calls,
             max_duration_seconds=self._max_duration_seconds,
         )
-        analysis_result = await self._analysis_service.analyze(
+        logger.info(
+            "调查开始：context=%s，症状证据=%d，预算=%d次/%d秒",
+            context_id,
+            len(symptom.evidences()),
+            self._max_tool_calls,
+            self._max_duration_seconds,
+        )
+
+        timed_out = False
+        analysis_result = await self._analyze(
             context,
             anchor_evidence_id=anchor_evidence_id,
             budget=budget,
+            started_at=started_at,
         )
+        if analysis_result is None:
+            timed_out = True
+            analysis_result = AnalysisResult(
+                status=AnalysisStatus.NO_ANOMALY,
+                anomalies=(),
+                hypotheses=(),
+                summary="调查超时，分析阶段未完成",
+            )
 
         verification_results: list[HypothesisVerificationResult] = []
-        for hypothesis in context.hypotheses():
-            if budget.exhausted():
+        for index, hypothesis in enumerate(context.hypotheses(), start=1):
+            if timed_out or budget.exhausted():
                 logger.warning(
-                    "调查预算耗尽，跳过剩余假设：context=%s", context.context_id()
+                    "调查停止：context=%s，已完成假设=%d/%d，原因=%s",
+                    context.context_id(),
+                    index - 1,
+                    len(context.hypotheses()),
+                    "超时" if timed_out else "预算耗尽",
                 )
                 break
-            result = await self._verification_service.verify(hypothesis, budget=budget)
+            result = await self._verify(
+                hypothesis,
+                budget=budget,
+                started_at=started_at,
+                index=index,
+                total=len(context.hypotheses()),
+            )
+            if result is None:
+                timed_out = True
+                break
             verification_results.append(result)
 
         context.conclude(datetime.now(UTC))
         conclusion = context.build_conclusion()
+        budget_exhausted = timed_out or budget.exhausted()
         logger.info(
             "调查完成：context=%s，异常=%d，假设=%d，候选根因=%d，工具调用=%d，"
-            "预算耗尽=%s",
+            "预算耗尽=%s，总耗时=%.2fs",
             context.context_id(),
             len(context.anomalies()),
             len(context.hypotheses()),
             len(conclusion.root_causes()),
             budget.tool_calls(),
-            budget.exhausted(),
+            budget_exhausted,
+            time.monotonic() - started_at,
         )
         return InvestigationResult(
             context=context,
             analysis_result=analysis_result,
             verification_results=tuple(verification_results),
             conclusion=conclusion,
-            budget_exhausted=budget.exhausted(),
+            budget_exhausted=budget_exhausted,
+            context_tokens=analysis_result.context_tokens,
+            raw_data_bytes=analysis_result.raw_data_bytes,
         )
+
+    async def _analyze(
+        self,
+        context: DiagContext,
+        *,
+        anchor_evidence_id: str | None,
+        budget: InvestigationBudget,
+        started_at: float,
+    ) -> AnalysisResult | None:
+        """带硬超时的分析阶段；超时返回 None。"""
+        remaining = self._remaining_seconds(started_at)
+        if remaining <= 0:
+            logger.error(
+                "调查超时：分析阶段开始前已耗尽时间，context=%s", context.context_id()
+            )
+            return None
+        logger.info(
+            "分析阶段开始：context=%s，锚点=%s，剩余=%.2fs",
+            context.context_id(),
+            anchor_evidence_id,
+            remaining,
+        )
+        try:
+            result = await asyncio.wait_for(
+                self._analysis_service.analyze(
+                    context,
+                    anchor_evidence_id=anchor_evidence_id,
+                    budget=budget,
+                ),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            logger.error(
+                "调查超时：分析阶段超过 %.2fs，context=%s",
+                time.monotonic() - started_at,
+                context.context_id(),
+            )
+            return None
+        logger.info(
+            "分析阶段结束：context=%s，耗时=%.2fs，异常=%d，假设=%d",
+            context.context_id(),
+            time.monotonic() - started_at,
+            len(result.anomalies),
+            len(result.hypotheses),
+        )
+        return result
+
+    async def _verify(
+        self,
+        hypothesis: Hypothesis,
+        *,
+        budget: InvestigationBudget,
+        started_at: float,
+        index: int,
+        total: int,
+    ) -> HypothesisVerificationResult | None:
+        """带硬超时的单条假设验证；超时返回 None。"""
+        remaining = self._remaining_seconds(started_at)
+        if remaining <= 0:
+            logger.error("调查超时：验证阶段开始前已耗尽时间")
+            return None
+        logger.info(
+            "验证阶段开始：第 %d/%d 条假设，剩余=%.2fs，陈述=%s",
+            index,
+            total,
+            remaining,
+            hypothesis.statement()[:80],
+        )
+        try:
+            result = await asyncio.wait_for(
+                self._verification_service.verify(hypothesis, budget=budget),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            logger.error(
+                "调查超时：第 %d/%d 条假设验证超过总时长 %.2fs",
+                index,
+                total,
+                time.monotonic() - started_at,
+            )
+            return None
+        logger.info(
+            "验证阶段结束：第 %d/%d 条假设，耗时=%.2fs，状态=%s",
+            index,
+            total,
+            time.monotonic() - started_at,
+            result.status.value,
+        )
+        return result
+
+    def _remaining_seconds(self, started_at: float) -> float:
+        """返回距离调查总时长上限的剩余秒数。"""
+        return self._max_duration_seconds - (time.monotonic() - started_at)
 
     def _create_context(self, context_id: int, symptom: Symptom) -> DiagContext:
         """创建诊断上下文，并按状态机推进到待分析状态。"""

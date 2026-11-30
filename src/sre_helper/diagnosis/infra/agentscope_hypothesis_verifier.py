@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
@@ -24,6 +25,7 @@ from sre_helper.diagnosis.infra.prompts import (
     build_hypothesis_verification_prompt,
     build_tool_hypothesis_verification_prompt,
 )
+from sre_helper.diagnosis.infra.rcaeval_tools import RCAEvalAgentToolkit
 from sre_helper.diagnosis.infra.tool_budget_middleware import (
     ToolCallBudgetMiddleware,
 )
@@ -82,6 +84,7 @@ class AgentScopeHypothesisVerifier:
         toolkit: Toolkit | None = None,
         evidence_provider: Callable[[], tuple[Evidence, ...]] | None = None,
         tool_call_counter: Callable[[], int] | None = None,
+        session_factory: Callable[[], RCAEvalAgentToolkit] | None = None,
     ) -> None:
         """初始化假设验证器。"""
         if model is None:
@@ -89,7 +92,7 @@ class AgentScopeHypothesisVerifier:
         if system_prompt is None:
             system_prompt = (
                 TOOL_HYPOTHESIS_VERIFICATION_SYSTEM_PROMPT
-                if toolkit is not None
+                if toolkit is not None or session_factory is not None
                 else HYPOTHESIS_VERIFICATION_SYSTEM_PROMPT
             )
         if not system_prompt or not system_prompt.strip():
@@ -99,6 +102,7 @@ class AgentScopeHypothesisVerifier:
         self._toolkit = toolkit
         self._evidence_provider = evidence_provider
         self._tool_call_counter = tool_call_counter
+        self._session_factory = session_factory
 
     async def verify(
         self, request: HypothesisVerificationRequest
@@ -119,24 +123,41 @@ class AgentScopeHypothesisVerifier:
                     max_session_calls=request.remaining_falsification_queries,
                 )
             )
+        session = self._session_factory() if self._session_factory is not None else None
+        toolkit = session.toolkit() if session is not None else self._toolkit
         agent = Agent(
             name="hypothesis-verification",
             system_prompt=self._system_prompt,
             model=self._model,
-            toolkit=self._toolkit,
+            toolkit=toolkit,
             middlewares=middlewares or None,
+        )
+        prompt_text = (
+            build_tool_hypothesis_verification_prompt(request)
+            if toolkit is not None
+            else build_hypothesis_verification_prompt(request)
         )
         message = UserMsg(
             name="diagnosis-orchestrator",
-            content=(
-                build_tool_hypothesis_verification_prompt(request)
-                if self._toolkit is not None
-                else build_hypothesis_verification_prompt(request)
-            ),
+            content=prompt_text,
         )
+        logger.info(
+            "AgentScope 假设验证调用开始：prompt_chars=%d，toolkit=%s",
+            len(message.content) if isinstance(message.content, str) else -1,
+            toolkit is not None,
+        )
+        started_at = time.monotonic()
         reply = await agent.reply(
             inputs=message,
             structured_schema=HypothesisVerificationSchema,
+        )
+        logger.info(
+            "AgentScope 假设验证调用结束：耗时=%.2fs，finished_reason=%s，"
+            "input_tokens=%s，output_tokens=%s",
+            time.monotonic() - started_at,
+            reply.finished_reason,
+            reply.usage.input_tokens if reply.usage is not None else None,
+            reply.usage.output_tokens if reply.usage is not None else None,
         )
         if reply.structured_output is None:
             raise RuntimeError(
@@ -145,10 +166,18 @@ class AgentScopeHypothesisVerifier:
 
         schema = HypothesisVerificationSchema.model_validate(reply.structured_output)
         collected_evidence = (
-            self._evidence_provider() if self._evidence_provider is not None else ()
+            session.evidence()
+            if session is not None
+            else (
+                self._evidence_provider() if self._evidence_provider is not None else ()
+            )
         )
         tool_call_count = (
-            self._tool_call_counter() if self._tool_call_counter is not None else 0
+            session.tool_call_count()
+            if session is not None
+            else (
+                self._tool_call_counter() if self._tool_call_counter is not None else 0
+            )
         )
         logger.info(
             "AgentScope 假设验证完成：status=%s，evidence=%d，工具调用=%d",

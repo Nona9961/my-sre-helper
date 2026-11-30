@@ -1,6 +1,10 @@
 """RCAEval case 的 AgentScope 工具封装。"""
 
+import asyncio
 import hashlib
+import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,6 +20,8 @@ from sre_helper.diagnosis.domain.managed_object_snapshot import (
 from sre_helper.diagnosis.domain.time_description import TimeDescription
 from sre_helper.diagnosis.infra.rcaeval_case_toolkit import RCAEvalCaseToolkit
 from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+
+logger = logging.getLogger(__name__)
 
 
 class RCAEvalAgentToolkit:
@@ -44,17 +50,19 @@ class RCAEvalAgentToolkit:
     def _build_tools(self) -> list[ToolBase]:
         """构造工具函数并绑定参数 schema 与只读权限。"""
 
-        def describe_case() -> dict[str, Any]:
+        async def describe_case() -> dict[str, Any]:
             """查看当前 case 的系统、注入时间、标准窗口、可用信号与候选服务。"""
             self._tool_calls += 1
-            return self._case.describe_case()
+            return await self._call_case("describe_case", self._case.describe_case)
 
-        def list_metrics(service: str | None = None) -> list[str]:
+        async def list_metrics(service: str | None = None) -> list[str]:
             """列出指标名；service 为空时列出全部指标。"""
             self._tool_calls += 1
-            return self._case.list_metrics(service)
+            return await self._call_case(
+                "list_metrics", self._case.list_metrics, service
+            )
 
-        def get_metric(
+        async def get_metric(
             name: str,
             start: int | None = None,
             end: int | None = None,
@@ -62,11 +70,13 @@ class RCAEvalAgentToolkit:
         ) -> dict[str, Any]:
             """查询单个指标在时间窗内的故障前后统计和分桶。"""
             self._tool_calls += 1
-            result = self._case.get_metric(name, start, end, points)
+            result = await self._call_case(
+                "get_metric", self._case.get_metric, name, start, end, points
+            )
             self._record_metric(name, result)
             return result
 
-        def search_logs(
+        async def search_logs(
             pattern: str,
             service: str | None = None,
             start: int | None = None,
@@ -75,11 +85,19 @@ class RCAEvalAgentToolkit:
         ) -> list[dict[str, Any]]:
             """按服务、时间窗和正则过滤日志，按模板聚合返回。"""
             self._tool_calls += 1
-            result = self._case.search_logs(pattern, service, start, end, limit)
+            result = await self._call_case(
+                "search_logs",
+                self._case.search_logs,
+                pattern,
+                service,
+                start,
+                end,
+                limit,
+            )
             self._record_logs(pattern, service, start, end, result)
             return result
 
-        def trace_summary(
+        async def trace_summary(
             service: str | None = None,
             start: int | None = None,
             end: int | None = None,
@@ -87,18 +105,20 @@ class RCAEvalAgentToolkit:
         ) -> list[dict[str, Any]]:
             """按服务和操作汇总请求数、错误数与耗时分位数。"""
             self._tool_calls += 1
-            result = self._case.trace_summary(service, start, end, top_k)
+            result = await self._call_case(
+                "trace_summary", self._case.trace_summary, service, start, end, top_k
+            )
             self._record_trace(service, start, end, result)
             return result
 
-        def call_graph() -> list[dict[str, Any]]:
+        async def call_graph() -> list[dict[str, Any]]:
             """统计当前 case 中服务之间的调用关系。"""
             self._tool_calls += 1
-            result = self._case.call_graph()
+            result = await self._call_case("call_graph", self._case.call_graph)
             self._record_call_graph(result)
             return result
 
-        tools: list[ToolBase] = [
+        return [
             self._function_tool(describe_case, "describe_case"),
             self._function_tool(list_metrics, "list_metrics"),
             self._function_tool(get_metric, "get_metric"),
@@ -106,7 +126,21 @@ class RCAEvalAgentToolkit:
             self._function_tool(trace_summary, "trace_summary"),
             self._function_tool(call_graph, "call_graph"),
         ]
-        return tools
+
+    async def _call_case(
+        self, tool_name: str, func: Callable[..., Any], *args: Any
+    ) -> Any:
+        """在线程中执行阻塞的 case 读取，并记录开始与结束日志。"""
+        started = time.monotonic()
+        logger.info("工具调用开始：%s（参数=%s）", tool_name, _preview_args(args))
+        try:
+            return await asyncio.to_thread(func, *args)
+        finally:
+            logger.info(
+                "工具调用结束：%s，耗时=%.3fs",
+                tool_name,
+                time.monotonic() - started,
+            )
 
     @staticmethod
     def _function_tool(func: Any, name: str) -> FunctionTool:
@@ -298,6 +332,12 @@ def _format_number(value: float | None) -> str:
     if value is None:
         return "无数据"
     return f"{value:.6g}"
+
+
+def _preview_args(args: tuple[Any, ...]) -> str:
+    """截断工具参数日志，避免长文本刷屏。"""
+    text = ", ".join(repr(value)[:80] for value in args)
+    return text[:200]
 
 
 def _format_deviation(before: float | None, after: float | None) -> str:

@@ -1,6 +1,7 @@
 """基于 AgentScope 的诊断分析代理与 DeepSeek 模型工厂。"""
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from sre_helper.diagnosis.infra.prompts import (
     build_analysis_prompt,
     build_tool_analysis_prompt,
 )
+from sre_helper.diagnosis.infra.rcaeval_tools import RCAEvalAgentToolkit
 from sre_helper.diagnosis.infra.schemas import AnalysisResultSchema
 from sre_helper.diagnosis.infra.tool_budget_middleware import (
     ToolCallBudgetMiddleware,
@@ -44,6 +46,7 @@ class AgentScopeDiagnosisAgent:
         system_prompt: str | None = None,
         toolkit: Toolkit | None = None,
         evidence_provider: Callable[[], tuple[Evidence, ...]] | None = None,
+        session_factory: Callable[[], RCAEvalAgentToolkit] | None = None,
     ) -> None:
         """初始化诊断分析代理。"""
         if model is None:
@@ -51,7 +54,7 @@ class AgentScopeDiagnosisAgent:
         if system_prompt is None:
             system_prompt = (
                 TOOL_ANALYSIS_SYSTEM_PROMPT
-                if toolkit is not None
+                if toolkit is not None or session_factory is not None
                 else ANALYSIS_SYSTEM_PROMPT
             )
         if not system_prompt or not system_prompt.strip():
@@ -60,6 +63,7 @@ class AgentScopeDiagnosisAgent:
         self._system_prompt = system_prompt
         self._toolkit = toolkit
         self._evidence_provider = evidence_provider
+        self._session_factory = session_factory
 
     async def analyze(self, request: AnalysisRequest) -> AnalysisResult:
         """调用 AgentScope 单会话完成一次结构化分析。"""
@@ -71,24 +75,42 @@ class AgentScopeDiagnosisAgent:
             if request.budget is not None
             else None
         )
+        session = self._session_factory() if self._session_factory is not None else None
+        toolkit = session.toolkit() if session is not None else self._toolkit
         agent = Agent(
             name="diagnosis-analysis",
             system_prompt=self._system_prompt,
             model=self._model,
-            toolkit=self._toolkit,
+            toolkit=toolkit,
             middlewares=middlewares,
+        )
+        prompt_text = (
+            build_tool_analysis_prompt(request)
+            if toolkit is not None
+            else build_analysis_prompt(request)
         )
         message = UserMsg(
             name="diagnosis-orchestrator",
-            content=(
-                build_tool_analysis_prompt(request)
-                if self._toolkit is not None
-                else build_analysis_prompt(request)
-            ),
+            content=prompt_text,
         )
+        logger.info(
+            "AgentScope 分析调用开始：evidence=%d，prompt_chars=%d，toolkit=%s",
+            len(request.evidence),
+            len(prompt_text),
+            toolkit is not None,
+        )
+        started_at = time.monotonic()
         reply = await agent.reply(
             inputs=message,
             structured_schema=AnalysisResultSchema,
+        )
+        logger.info(
+            "AgentScope 分析调用结束：耗时=%.2fs，finished_reason=%s，"
+            "input_tokens=%s，output_tokens=%s",
+            time.monotonic() - started_at,
+            reply.finished_reason,
+            reply.usage.input_tokens if reply.usage is not None else None,
+            reply.usage.output_tokens if reply.usage is not None else None,
         )
         if reply.structured_output is None:
             raise RuntimeError(
@@ -97,16 +119,30 @@ class AgentScopeDiagnosisAgent:
 
         schema = AnalysisResultSchema.model_validate(reply.structured_output)
         collected_evidence = (
-            self._evidence_provider() if self._evidence_provider is not None else ()
+            session.evidence()
+            if session is not None
+            else (
+                self._evidence_provider() if self._evidence_provider is not None else ()
+            )
         )
+        context_tokens = reply.usage.input_tokens if reply.usage is not None else 0
+        raw_data_bytes = _raw_data_bytes(request.evidence)
         logger.info(
-            "AgentScope 分析完成：status=%s，anomalies=%d，hypotheses=%d，工具证据=%d",
+            "AgentScope 分析完成：status=%s，anomalies=%d，hypotheses=%d，"
+            "工具证据=%d，上下文输入 tokens=%d，原始数据字节=%d",
             schema.status,
             len(schema.anomalies),
             len(schema.hypotheses),
             len(collected_evidence),
+            context_tokens,
+            raw_data_bytes,
         )
-        return _to_analysis_result(schema, collected_evidence)
+        return _to_analysis_result(
+            schema,
+            collected_evidence,
+            context_tokens=context_tokens,
+            raw_data_bytes=raw_data_bytes,
+        )
 
 
 def create_deepseek_chat_model(
@@ -126,6 +162,9 @@ def create_deepseek_chat_model(
 def _to_analysis_result(
     schema: AnalysisResultSchema,
     collected_evidence: tuple[Evidence, ...] = (),
+    *,
+    context_tokens: int = 0,
+    raw_data_bytes: int = 0,
 ) -> AnalysisResult:
     """把 Pydantic 输出转换为应用层契约。"""
     return AnalysisResult(
@@ -152,4 +191,17 @@ def _to_analysis_result(
         ),
         summary=schema.summary,
         collected_evidence=collected_evidence,
+        context_tokens=context_tokens,
+        raw_data_bytes=raw_data_bytes,
     )
+
+
+def _raw_data_bytes(evidence: tuple[Evidence, ...]) -> int:
+    """汇总证据引用的原始文件体积；无法定位文件时按 0 计。"""
+    refs = {item.raw_ref().split("#", 1)[0] for item in evidence}
+    total = 0
+    for ref in refs:
+        path = Path(ref)
+        if path.is_file():
+            total += path.stat().st_size
+    return total

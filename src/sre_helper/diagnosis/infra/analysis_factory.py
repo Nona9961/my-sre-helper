@@ -18,11 +18,9 @@ def create_analysis_service(
     model = create_deepseek_chat_model(env_path)
     if case_path is None:
         return AnalysisService(AgentScopeDiagnosisAgent(model))
-    agent_toolkit = RCAEvalAgentToolkit(case_path)
     return AnalysisService(
         AgentScopeDiagnosisAgent(
             model,
-            toolkit=agent_toolkit.toolkit(),
-            evidence_provider=agent_toolkit.evidence,
+            session_factory=lambda: RCAEvalAgentToolkit(case_path),
         )
     )

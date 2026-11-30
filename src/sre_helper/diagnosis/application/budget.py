@@ -32,6 +32,10 @@ class InvestigationBudget:
             raise BudgetExhaustedError("调查总工具调用预算已耗尽，停止取证")
         self._tool_calls += 1
 
+    def record_tool_call(self) -> None:
+        """记录一次实际工具调用；不在这里拒绝，由推理前检查统一收口。"""
+        self._tool_calls += 1
+
     def tool_calls(self) -> int:
         """已执行工具调用数。"""
         return self._tool_calls
