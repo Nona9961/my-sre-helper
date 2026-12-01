@@ -1,33 +1,31 @@
 # sre_helper
 
-SRE 调查代理的 Python 实现：从症状出发，按“AI 判断异常 → 生成可证伪假设 → 逐条独立验证 → 结案”的链路输出诊断结果。默认只读。
+`sre_helper` 是一个简单的 **SRE Agent Core**：接收症状，按“AI 判断异常 → 生成可证伪假设 → 逐条独立验证 → 全局结论合成 → 结案”输出诊断结果。Core 默认只读。
 
-## 当前能力
+本文面向集成者。按顺序完成：运行 Core → 选择适配器 → 接入自己的数据源 → 验证。
 
-- 指标入口：离线指标文件 / RCAEval case 目录 / 推送指标 → `Symptom` + `Evidence`；
-- HTTP 入口：`POST /investigations` 接收自然语言症状，`POST /events` 接收 push 事件；两者都异步执行调查编排并返回结构化结论与简报；缺锚点时返回反问或记低信息量症状并探测一次；
-- AI 分析：DeepSeek 判断异常，生成最多 4 条可证伪假设；
-- 假设补采：验证会话通过 AgentScope 工具按需查询 metric / log / trace，工具 Evidence 写入假设台账并计入否证查询预算（生产数据源适配器待接入）；验证会话首条工具调用强制匹配最快否证查询；
-- 初始拓面：不做独立采集编排，由 AI 在分析会话中按需调用只读工具完成；
-- 假设验证：每条假设使用独立 AgentScope 会话，输出 `supported` / `rejected` / `inconclusive`；
-- 调查编排：`created → collecting → analyzing → concluded`；调查级预算为总工具调用 ≤35、总时长 ≤240 秒，预算耗尽后在下一轮推理禁止调用工具并保留最终结构化输出，标记 `budget_exhausted`；同一轮已生成的批量工具调用可能使实际执行数超出上限 1 个批次；
-- 结论与简报：结案后由 `DiagContext` 派生候选根因、未排除项与整体置信度，`render_brief()` 输出每条结论带 `evidence_id` 的简报；
-- 上下文体积：分析阶段记录 AgentScope 返回的输入 token 数与原始数据文件字节数之比（token/byte），并随调查结果返回。
+## 1. Core 边界
 
-当前未接入：生产日志/链路数据源适配器、持久化。
+Core 提供：
 
-## 运行
+- 诊断领域模型与聚合根：症状、证据、假设、结论；
+- 调查编排、预算控制、假设生命周期与全局结论合成；
+- HTTP 入口，以及 RCAEval 离线评测入口；
+- 结构化结论与简报。
+
+Core 只提供内核能力；生产采集器、持久化、测试体系由使用方扩展。
+
+## 2. 快速启动
+
+完成标准：服务能启动，`/docs` 可访问。
 
 ```powershell
 cd sre_helper
 uv sync
-```
-
-复制 `.env.example` 为 `.env`，再填写以下必填项（只写名称，不写值）：
-
-```powershell
 Copy-Item .env.example .env
 ```
+
+在 `.env` 中填写：
 
 ```text
 DEEPSEEK_API_KEY=...
@@ -35,54 +33,146 @@ DEEPSEEK_BASE_URL=...
 DEEPSEEK_MODEL=...
 ```
 
-调查预算初值在 `config.toml` 的 `[investigation]` 段；支持 `SRE_CONFIG_PATH` 指定其他配置文件，或 `SRE_MAX_TOOL_CALLS` / `SRE_MAX_DURATION_SECONDS` / `SRE_MAX_TOKENS` 环境变量覆盖。
+启动：
 
-## 使用示例
+```powershell
+uv run uvicorn sre_helper.main:app --reload --port 8000
+```
+
+预算在 `config.toml` 的 `[investigation]` 段配置，当前为工具 ≤45 次、时长 ≤300 秒、token ≤500000。可用 `SRE_MAX_TOOL_CALLS`、`SRE_MAX_DURATION_SECONDS`、`SRE_MAX_TOKENS` 覆盖，或用 `SRE_CONFIG_PATH` 指向其他配置文件。
+
+## 3. 选择适配器
+
+Core 默认只使用 DeepSeek 和内置提示词；默认 HTTP 入口不注入生产采集工具。接入自己的系统时，按需求实现一个或多个适配器：
+
+| 需求 | 适配器 | 参考实现 |
+|---|---|---|
+| 指标数据进入调查 | `ingest_snapshot()` / `ingest_offline_file()` / `ingest_push()` | `collectors/metrics/metric_entry.py` |
+| AI 按需查询指标、日志、trace | `ToolkitSession` | `evaluation/rcaeval/rcaeval_tools.py` |
+| 低信息量事件探测 | `LowInformationProbe` | `diagnosis/infra/endpoint_probe.py` |
+| 替换分析、验证或结论合成策略 | `DiagnosisAgent` / `HypothesisVerifier` / `ConclusionSynthesizer` | `diagnosis/infra/agentscope_*.py` |
+
+适配器放在 `collectors/` 或独立集成包中；只依赖 `diagnosis/application` 的端口与 `diagnosis/domain` 的契约，不反向依赖 `diagnosis/api`。
+
+### 3.1 工具会话适配器：`ToolkitSession`
+
+当 AI 需要在调查中按需查询你的数据源时，实现 `sre_helper.diagnosis.infra.toolkit_session.ToolkitSession`：
 
 ```python
-import asyncio
-from pathlib import Path
+from agentscope.tool import Toolkit
 
-from sre_helper.collectors.metrics.metric_entry import ingest_offline_file
-from sre_helper.diagnosis.domain.conclusion import render_brief
+from sre_helper.diagnosis.domain.evidence import Evidence
+from sre_helper.diagnosis.infra.toolkit_session import ToolkitSession
+
+
+class MyToolkitSession(ToolkitSession):
+    """一次调查使用的只读工具会话。"""
+
+    def __init__(self, source) -> None:
+        self._source = source
+        self._evidence: list[Evidence] = []
+        self._tool_calls = 0
+        self._toolkit = Toolkit(tools=[...])  # 你的只读工具
+
+    def toolkit(self) -> Toolkit:
+        return self._toolkit
+
+    def evidence(self) -> tuple[Evidence, ...]:
+        return tuple(self._evidence)
+
+    def tool_call_count(self) -> int:
+        return self._tool_calls
+```
+
+完成标准：
+
+- 工具只读；
+- 每次查询生成一条带稳定 `evidence_id` 与 `raw_ref` 的 `Evidence`，并加入 `evidence()`；
+- 工具参数使用实体、服务、时间窗等语义字段；
+- 每次工具调用累加 `tool_call_count`，供否证查询预算统计。
+
+`ToolkitSession` 是结构协议，不要求继承；实现三个方法即可。完整参考见 `evaluation/rcaeval/rcaeval_tools.py` 的 `RCAEvalAgentToolkit`；它只适用于 RCAEval case，生产接入时按同一接口重写。
+
+### 3.2 症状与证据适配器
+
+已有指标数据时，构造 `MetricSnapshot` 后调用 `ingest_snapshot()`；离线文件用 `ingest_offline_file()`，推送文本用 `ingest_push()`，入口在 `sre_helper.collectors.metrics.metric_entry`。
+
+其他数据源直接构造 `Symptom` 与 `Evidence`：
+
+- `Evidence.evidence_id` 必须稳定、可回查；
+- `Evidence.raw_ref` 指向原始数据位置；
+- `Evidence.deviation` 描述相对基线的偏离；
+- 一条症状可携带多条 `Evidence`。
+
+参考 `collectors/metrics/metric_adapter.py` 的构造方式。
+
+### 3.3 低信息量探测：`LowInformationProbe`
+
+事件入口缺少实体或时间窗时，Core 调用一次探测。实现 `sre_helper.diagnosis.application.ports.LowInformationProbe`：
+
+```python
+from sre_helper.diagnosis.application.ports import LowInformationProbe
+from sre_helper.diagnosis.domain.evidence import Evidence
+
+
+class MyProbe(LowInformationProbe):
+    async def probe(self, target: str | None) -> Evidence | None:
+        # 做一次端点存活或最近变更查询，返回结构化 Evidence；无目标返回 None
+        ...
+```
+
+在组合根 `main.py` 中替换 `app.state.endpoint_probe`。
+
+### 3.4 AI 端口适配器
+
+默认实现使用 AgentScope + DeepSeek。需要替换模型或分析策略时，实现以下 application 端口：
+
+- `DiagnosisAgent.analyze(AnalysisRequest) -> AnalysisResult`
+- `HypothesisVerifier.verify(HypothesisVerificationRequest) -> HypothesisVerificationResult`
+- `ConclusionSynthesizer.synthesize(ConclusionSynthesisRequest) -> ConclusionSynthesisResult`
+
+这些端口只接收结构化契约，不依赖 FastAPI、AgentScope 或具体数据源。
+
+## 4. 装配
+
+在组合根注入工具会话和探测适配器：
+
+```python
 from sre_helper.diagnosis.infra.investigation_factory import (
     create_investigation_orchestration_service,
 )
+from my_adapters import MyToolkitSession
 
-
-async def main() -> None:
-    symptom = ingest_offline_file(
-        path=Path("datas/RE1-SS/carts_cpu/1"),
-        affected_object_name="carts",
-        report_content="carts 服务 CPU 使用率异常",
-    )
-    service = create_investigation_orchestration_service()
-    result = await service.investigate(context_id=1, symptom=symptom)
-    print(result.context.status().value)
-    print(render_brief(result.conclusion))
-
-
-asyncio.run(main())
+service = create_investigation_orchestration_service(
+    analysis_session_factory=lambda: MyToolkitSession(source),
+    verification_session_factory=lambda: MyToolkitSession(source),
+)
 ```
 
-## 检查
+HTTP 入口的默认装配在 `main.py` 的 `_create_investigation_service()`；生产接入时替换它，并把 `app.state.endpoint_probe` 换成自己的探测实现。
 
-```bash
-uv run ruff check src
-uv run ruff format --check src
-uv run python -m compileall -q src
-pyright src
+## 5. 验证
+
+完成标准：
+
+- `uv run ruff check src` 通过；
+- `uv run ruff format --check src` 通过；
+- `uv run python -m compileall -q src` 通过；
+- `pyright src` 通过；
+- `uv run python -m sre_helper.evaluation.rcaeval_runner --data-root datas --limit 3 --dry-run` 能发现 case。
+
+RCAEval 实际运行示例：
+
+```powershell
+uv run python -m sre_helper.evaluation.rcaeval_runner --data-root datas --case RE3 --limit 3
 ```
 
-类型检查使用项目根目录的 `pyrightconfig.json`，它指向本地 `.venv`。以上四项检查（含 `pyright src`）是完成改动前必须执行的门槛，不能只跑 ruff 和 compileall。
+## 6. 目录
 
-## 目录
-
-- `src/sre_helper/diagnosis/domain/`：诊断领域对象与状态；
-- `src/sre_helper/diagnosis/application/`：入口用例、分析、假设验证与调查编排；
-- `src/sre_helper/diagnosis/infra/`：AgentScope / DeepSeek 实现与工厂；
+- `src/sre_helper/diagnosis/domain/`：诊断领域对象、聚合根与值对象；
+- `src/sre_helper/diagnosis/application/`：入口用例、分析、假设验证、全局结论合成与调查编排；
+- `src/sre_helper/diagnosis/infra/`：AgentScope / DeepSeek 实现、工具会话协议与工厂；
 - `src/sre_helper/diagnosis/api/`：HTTP 路由与请求/响应转换；
-- `src/sre_helper/collectors/`：采集接入适配器（指标 CSV/JSON）；
+- `src/sre_helper/collectors/`：指标采集适配器示例；
 - `src/sre_helper/evaluation/`：RCAEval 评测适配器与 runner；
-- `src/sre_helper/shared/`：跨域共享内核；
-- `datas/`：离线评测数据。
+- `src/sre_helper/shared/`：跨域共享内核。
