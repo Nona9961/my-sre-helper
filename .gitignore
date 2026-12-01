@@ -37,6 +37,7 @@ Thumbs.db
 
 # Logs
 *.log
+logs/
 
 # test datas
 /datas/
