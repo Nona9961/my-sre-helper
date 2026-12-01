@@ -9,8 +9,9 @@ from sre_helper.diagnosis.application.verification_contracts import (
     HypothesisVerificationRequest,
     HypothesisVerificationResult,
 )
+from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.evidence import Evidence
-from sre_helper.diagnosis.domain.hypothesis import Hypothesis, HypothesisStatus
+from sre_helper.diagnosis.domain.hypothesis import HypothesisStatus
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +27,14 @@ class HypothesisVerificationService:
 
     async def verify(
         self,
-        hypothesis: Hypothesis,
+        context: DiagContext,
+        hypothesis_id: str,
         budget: InvestigationBudget | None = None,
     ) -> HypothesisVerificationResult:
-        """验证一条假设并收敛其状态。"""
-        if hypothesis is None:
-            raise ValueError("假设不能为空")
+        """验证上下文中的一条假设，并通过聚合根收敛其状态。"""
+        if context is None:
+            raise ValueError("诊断上下文不能为空")
+        hypothesis = context.hypothesis(hypothesis_id)
         if hypothesis.status() is not HypothesisStatus.OPEN:
             raise ValueError("只有 open 状态的假设可以验证")
 
@@ -43,7 +46,8 @@ class HypothesisVerificationService:
                 evidence_ids=(),
                 reasoning_summary="缺少可执行的最快否证查询，按规则排除出候选集",
             )
-            hypothesis.conclude(
+            context.conclude_hypothesis(
+                hypothesis_id,
                 result.conclusion,
                 result.status,
                 source_evidence_id,
@@ -59,7 +63,8 @@ class HypothesisVerificationService:
                 evidence_ids=(),
                 reasoning_summary="剩余否证查询次数为 0",
             )
-            hypothesis.conclude(
+            context.conclude_hypothesis(
+                hypothesis_id,
                 result.conclusion,
                 result.status,
                 source_evidence_id,
@@ -82,7 +87,7 @@ class HypothesisVerificationService:
         result = await self._verifier.verify(request)
         known_evidence = _unique_evidence(evidence + result.collected_evidence)
         self._validate_result(result, known_evidence)
-        self._apply_result(hypothesis, result, known_evidence)
+        self._apply_result(context, hypothesis_id, result, known_evidence)
         logger.info(
             "假设验证完成：status=%s，evidence=%d，工具证据=%d",
             result.status,
@@ -119,11 +124,13 @@ class HypothesisVerificationService:
 
     def _apply_result(
         self,
-        hypothesis: Hypothesis,
+        context: DiagContext,
+        hypothesis_id: str,
         result: HypothesisVerificationResult,
         evidence: tuple[Evidence, ...],
     ) -> None:
-        """把验证证据与状态写回假设。"""
+        """把验证证据与状态写回假设；状态变更走聚合根。"""
+        hypothesis = context.hypothesis(hypothesis_id)
         evidence_by_id = {item.evidence_id(): item for item in evidence}
         existing_ids = {item.evidence_id() for item in hypothesis.evidence()}
         for collected in result.collected_evidence:
@@ -149,7 +156,8 @@ class HypothesisVerificationService:
             if result.evidence_ids
             else hypothesis.source_anomaly().evidence_id()
         )
-        hypothesis.conclude(
+        context.conclude_hypothesis(
+            hypothesis_id,
             result.conclusion,
             result.status,
             status_evidence_id,

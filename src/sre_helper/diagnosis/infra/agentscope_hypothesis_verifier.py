@@ -25,10 +25,10 @@ from sre_helper.diagnosis.infra.prompts import (
     build_hypothesis_verification_prompt,
     build_tool_hypothesis_verification_prompt,
 )
-from sre_helper.diagnosis.infra.rcaeval_tools import RCAEvalAgentToolkit
 from sre_helper.diagnosis.infra.tool_budget_middleware import (
     ToolCallBudgetMiddleware,
 )
+from sre_helper.diagnosis.infra.toolkit_session import ToolkitSession
 from sre_helper.diagnosis.infra.verification_schemas import (
     HypothesisVerificationSchema,
 )
@@ -151,7 +151,7 @@ class AgentScopeHypothesisVerifier:
         toolkit: Toolkit | None = None,
         evidence_provider: Callable[[], tuple[Evidence, ...]] | None = None,
         tool_call_counter: Callable[[], int] | None = None,
-        session_factory: Callable[[], RCAEvalAgentToolkit] | None = None,
+        session_factory: Callable[[], ToolkitSession] | None = None,
     ) -> None:
         """初始化假设验证器。"""
         if model is None:

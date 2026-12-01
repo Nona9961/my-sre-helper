@@ -28,11 +28,11 @@ from sre_helper.diagnosis.infra.prompts import (
     build_analysis_prompt,
     build_tool_analysis_prompt,
 )
-from sre_helper.diagnosis.infra.rcaeval_tools import RCAEvalAgentToolkit
 from sre_helper.diagnosis.infra.schemas import AnalysisResultSchema
 from sre_helper.diagnosis.infra.tool_budget_middleware import (
     ToolCallBudgetMiddleware,
 )
+from sre_helper.diagnosis.infra.toolkit_session import ToolkitSession
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class AgentScopeDiagnosisAgent:
         system_prompt: str | None = None,
         toolkit: Toolkit | None = None,
         evidence_provider: Callable[[], tuple[Evidence, ...]] | None = None,
-        session_factory: Callable[[], RCAEvalAgentToolkit] | None = None,
+        session_factory: Callable[[], ToolkitSession] | None = None,
     ) -> None:
         """初始化诊断分析代理。"""
         if model is None:

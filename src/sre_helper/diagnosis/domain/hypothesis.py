@@ -20,6 +20,7 @@ class HypothesisStatus(StrEnum):
 class Hypothesis:
     """假设实体：一条可证伪的因果断言及其调查过程。"""
 
+    _hypothesis_id: str  # 假设在诊断上下文内的唯一 ID
     _statement: str  # 可证伪的因果断言
     _source_anomaly: Evidence  # 触发该假设的异常证据（定位闸门的产物）
     _mechanism: str  # 假设成立时的因果机制
@@ -41,6 +42,7 @@ class Hypothesis:
 
     def __init__(
         self,
+        hypothesis_id: str,
         statement: str,
         source_anomaly: Evidence,
         mechanism: str,
@@ -51,6 +53,8 @@ class Hypothesis:
         max_falsification_queries: int,
     ) -> None:
         """创建一条 open 状态的假设并初始化证据台账与预算。"""
+        if not hypothesis_id or not hypothesis_id.strip():
+            raise ValueError("假设 ID 不能为空")
         if not statement or not statement.strip():
             raise ValueError("假设陈述不能为空")
         if source_anomaly is None:
@@ -66,6 +70,7 @@ class Hypothesis:
         if max_falsification_queries <= 0:
             raise ValueError("否证查询预算必须大于 0")
 
+        self._hypothesis_id = hypothesis_id.strip()
         self._statement = statement.strip()
         self._source_anomaly = source_anomaly
         self._mechanism = mechanism.strip()
@@ -80,6 +85,10 @@ class Hypothesis:
         self._used_falsification_queries = 0
         self._tool_calls = 0
         self._status_changes = []
+
+    def hypothesis_id(self) -> str:
+        """假设在当前诊断上下文内的唯一 ID。"""
+        return self._hypothesis_id
 
     def statement(self) -> str:
         """假设陈述。"""
@@ -120,10 +129,6 @@ class Hypothesis:
     def evidence(self) -> tuple[Evidence, ...]:
         """该假设的证据台账。"""
         return tuple(self._evidence)
-
-    def status_changes(self) -> tuple[tuple[HypothesisStatus, str, datetime], ...]:
-        """返回状态变更审计：状态、触发证据 ID 与时间。"""
-        return tuple(self._status_changes)
 
     def supporting_evidence_ids(self) -> tuple[str, ...]:
         """该假设可引用的证据 ID：优先台账，台账为空时退回锚点异常。"""
@@ -169,14 +174,18 @@ class Hypothesis:
         """本假设已使用的工具调用数，供外层汇总统计。"""
         return self._tool_calls
 
-    def conclude(
+    def status_changes(self) -> tuple[tuple[HypothesisStatus, str, datetime], ...]:
+        """返回状态变更审计记录：状态、证据 ID、变更时间。"""
+        return tuple(self._status_changes)
+
+    def _conclude(
         self,
         conclusion: str,
         status: HypothesisStatus,
         evidence_id: str,
         changed_at: datetime,
     ) -> None:
-        """收敛假设：写入结论并记录状态变更。"""
+        """由聚合根调用的内部方法：收敛假设并记录状态变更。"""
         if self._status is not HypothesisStatus.OPEN:
             raise ValueError("假设已收敛，不能再次变更")
         if not conclusion or not conclusion.strip():

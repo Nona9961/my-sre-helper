@@ -4,25 +4,18 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any
 
+from sre_helper.diagnosis.application.ports import LowInformationProbe
 from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.managed_object_snapshot import ManagedObjectSnapshot
 from sre_helper.diagnosis.domain.symptom import ReportChannel, Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
-from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+from sre_helper.shared.domain_types import ManagedObjectType
 
 _UNKNOWN_ENTITY = "unknown"
 _DEFAULT_EVENT_CONTENT = "收到事件通知"
-
-
-class LowInformationProbe(Protocol):
-    """低信息量事件的一次探测；具体实现由采集接入域提供。"""
-
-    async def probe(self, target: str | None) -> Evidence | None:
-        """探测目标是否存活；无可用目标时返回 None。"""
-        ...
 
 
 @dataclass(frozen=True)

@@ -2,20 +2,21 @@
 
 import itertools
 from datetime import datetime
-from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from sre_helper.diagnosis.api.symptom_entry import (
-    ClarificationRequest,
-    ingest_event,
-    open_natural_investigation,
-)
+from sre_helper.diagnosis.application.analysis_contracts import AnalysisResult
 from sre_helper.diagnosis.application.investigation import (
     InvestigationOrchestrationService,
     InvestigationResult,
+)
+from sre_helper.diagnosis.application.ports import LowInformationProbe
+from sre_helper.diagnosis.application.symptom_entry import (
+    ClarificationRequest,
+    ingest_event,
+    open_natural_investigation,
 )
 from sre_helper.diagnosis.domain.conclusion import Conclusion, render_brief
 from sre_helper.diagnosis.domain.diag_context import DiagContext
@@ -23,27 +24,19 @@ from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis
 from sre_helper.diagnosis.domain.symptom import Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
-from sre_helper.diagnosis.infra.endpoint_probe import HttpEndpointProbe
-from sre_helper.diagnosis.infra.investigation_factory import (
-    create_investigation_orchestration_service,
-)
-from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+from sre_helper.shared.domain_types import ManagedObjectType
 
 router = APIRouter(tags=["诊断入口"])
 _context_ids = itertools.count(1)
-_probe = HttpEndpointProbe()
 
 
-@lru_cache(maxsize=1)
-def _default_investigation_service() -> InvestigationOrchestrationService:
-    """惰性创建进程级调查服务，避免每次请求重建模型。"""
-    return create_investigation_orchestration_service()
-
-
-def get_investigation_service() -> InvestigationOrchestrationService:
-    """返回调查服务；测试可通过 FastAPI 依赖覆盖替换。"""
+def get_investigation_service(request: Request) -> InvestigationOrchestrationService:
+    """从应用组合根取得调查服务；未配置或构建失败返回 503。"""
+    factory = getattr(request.app.state, "investigation_service_factory", None)
+    if factory is None:
+        raise HTTPException(status_code=503, detail="调查服务未配置")
     try:
-        return _default_investigation_service()
+        return factory()
     except Exception as error:
         raise HTTPException(
             status_code=503,
@@ -51,10 +44,19 @@ def get_investigation_service() -> InvestigationOrchestrationService:
         ) from error
 
 
+def get_endpoint_probe(request: Request) -> LowInformationProbe:
+    """从应用组合根取得低信息量探测端口。"""
+    probe = getattr(request.app.state, "endpoint_probe", None)
+    if probe is None:
+        raise HTTPException(status_code=503, detail="事件探测服务未配置")
+    return probe
+
+
 InvestigationService = Annotated[
     InvestigationOrchestrationService,
     Depends(get_investigation_service),
 ]
+ProbeService = Annotated[LowInformationProbe, Depends(get_endpoint_probe)]
 
 
 class NaturalInvestigationRequest(BaseModel):
@@ -112,23 +114,15 @@ class RootCauseResponse(BaseModel):
     evidence_ids: list[str]
 
 
-class StatusChangeResponse(BaseModel):
-    """假设状态变更审计记录。"""
-
-    status: str
-    evidence_id: str
-    changed_at: datetime
-
-
 class HypothesisResponse(BaseModel):
     """假设视图。"""
 
+    hypothesis_id: str
     statement: str
     status: str
     confidence: float
     evidence_ids: list[str]
     conclusion: str | None
-    status_changes: list[StatusChangeResponse] = Field(default_factory=list)
 
 
 class ConclusionResponse(BaseModel):
@@ -207,13 +201,14 @@ async def create_natural_investigation(
 async def ingest_event_route(
     payload: dict[str, Any],
     service: InvestigationService,
+    probe: ProbeService,
 ) -> InvestigationResponse:
     """事件入口：自动开调查；缺锚点时记低信息量症状并做一次探测。"""
     try:
         event = await ingest_event(
             context_id=next(_context_ids),
             payload=payload,
-            probe=_probe,
+            probe=probe,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -276,7 +271,7 @@ def _to_investigation_response(
         low_information=low_information,
         probe_attempted=probe_attempted,
         symptom=_to_symptom_response(context.symptom()),
-        conclusion=_to_conclusion_response(result.conclusion, context),
+        conclusion=_to_conclusion_response(result.conclusion, result.analysis_result),
         brief=render_brief(result.conclusion),
         shared_evidence={
             evidence_id: list(statements)
@@ -300,14 +295,12 @@ def _to_symptom_response(symptom: Symptom) -> SymptomResponse:
 
 
 def _to_conclusion_response(
-    conclusion: Conclusion, context: DiagContext
+    conclusion: Conclusion, analysis_result: AnalysisResult
 ) -> ConclusionResponse:
     """把结论值对象转换为响应视图。"""
-    anomaly_reasons: dict[str, str] = {}
-    for item in conclusion.anomalies():
-        reason = context.anomaly_reason(item.evidence_id())
-        if reason is not None:
-            anomaly_reasons[item.evidence_id()] = reason
+    anomaly_reasons: dict[str, str] = {
+        item.evidence_id: item.reason for item in analysis_result.anomalies
+    }
     return ConclusionResponse(
         anomalies=[_to_evidence_response(item) for item in conclusion.anomalies()],
         hypotheses=[_to_hypothesis_response(item) for item in conclusion.hypotheses()],
@@ -350,17 +343,10 @@ def _to_evidence_response(evidence: Evidence) -> EvidenceResponse:
 def _to_hypothesis_response(hypothesis: Hypothesis) -> HypothesisResponse:
     """把假设对象转换为响应视图。"""
     return HypothesisResponse(
+        hypothesis_id=hypothesis.hypothesis_id(),
         statement=hypothesis.statement(),
         status=hypothesis.status().value,
         confidence=hypothesis.confidence(),
         evidence_ids=list(hypothesis.supporting_evidence_ids()),
         conclusion=hypothesis.conclusion(),
-        status_changes=[
-            StatusChangeResponse(
-                status=status.value,
-                evidence_id=evidence_id,
-                changed_at=changed_at,
-            )
-            for status, evidence_id, changed_at in hypothesis.status_changes()
-        ],
     )

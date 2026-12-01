@@ -4,12 +4,12 @@ import hashlib
 import statistics
 from datetime import datetime
 
-from sre_helper.diagnosis.api.metric_data import MetricSnapshot
+from sre_helper.collectors.metrics.metric_data import MetricSnapshot
 from sre_helper.diagnosis.domain.evidence import Evidence, SignalKind
 from sre_helper.diagnosis.domain.managed_object_snapshot import ManagedObjectSnapshot
 from sre_helper.diagnosis.domain.symptom import ReportChannel, Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
-from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+from sre_helper.shared.domain_types import ManagedObjectType
 
 _DEFAULT_REPORT_CONTENT = "监测到指标异常"
 

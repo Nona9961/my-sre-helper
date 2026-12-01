@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Self
 
-from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+from sre_helper.shared.domain_types import ManagedObjectType
 
 
 @dataclass(frozen=True)

@@ -21,7 +21,6 @@ class DiagContext:
     _hypotheses: list[Hypothesis]  # 假设集合
     _anomalies: list[Evidence]  # 已定位为异常的证据集合
     _evidences: list[Evidence]  # 本次调查已收集的测量证据
-    _anomaly_reasons: dict[str, str]  # 异常判定理由：evidence_id -> AI 给出的理由
     _diagnosis_time: (
         TimeDescription  # 诊断时间描述：创建时只有起始时间，结案后包含结束时间
     )
@@ -42,7 +41,6 @@ class DiagContext:
         self._hypotheses = []
         self._anomalies = []
         self._evidences = []
-        self._anomaly_reasons = {}
         self._diagnosis_time = TimeDescription.only_start_time(create_time)
 
     def context_id(self) -> int:
@@ -64,6 +62,32 @@ class DiagContext:
     def hypotheses(self) -> tuple[Hypothesis, ...]:
         """本次诊断的假设集合。"""
         return tuple(self._hypotheses)
+
+    def hypothesis(self, hypothesis_id: str) -> Hypothesis:
+        """按 ID 查找当前上下文中的假设；不存在时抛错。"""
+        if not hypothesis_id or not hypothesis_id.strip():
+            raise ValueError("假设 ID 不能为空")
+        normalized_id = hypothesis_id.strip()
+        for hypothesis in self._hypotheses:
+            if hypothesis.hypothesis_id() == normalized_id:
+                return hypothesis
+        raise ValueError(f"假设不存在: {hypothesis_id}")
+
+    def next_hypothesis_id(self) -> str:
+        """生成当前诊断上下文内唯一的假设 ID。"""
+        return f"h-{self._id}-{len(self._hypotheses) + 1}"
+
+    def conclude_hypothesis(
+        self,
+        hypothesis_id: str,
+        conclusion: str,
+        status: HypothesisStatus,
+        evidence_id: str,
+        changed_at: datetime,
+    ) -> None:
+        """按 ID 收敛假设；状态变更只能通过此聚合根入口。"""
+        hypothesis = self.hypothesis(hypothesis_id)
+        hypothesis._conclude(conclusion, status, evidence_id, changed_at)
 
     def anomalies(self) -> tuple[Evidence, ...]:
         """已定位为异常的 evidence 集合。"""
@@ -95,8 +119,8 @@ class DiagContext:
             return
         self._evidences.append(evidence)
 
-    def record_anomaly(self, evidence: Evidence, reason: str = "") -> None:
-        """记录一条被定位闸门判定为异常的证据及其判定理由。"""
+    def record_anomaly(self, evidence: Evidence) -> None:
+        """记录一条被定位闸门判定为异常的证据，按 evidence_id 去重。"""
         if evidence is None:
             raise ValueError("异常证据不能为空")
         if any(
@@ -104,30 +128,18 @@ class DiagContext:
         ):
             return
         self._anomalies.append(evidence)
-        normalized_reason = reason.strip()
-        if normalized_reason:
-            self._anomaly_reasons[evidence.evidence_id()] = normalized_reason
-
-    def find_evidence(self, evidence_id: str) -> Evidence | None:
-        """按 evidence_id 在本次调查的测量与异常中回查证据。"""
-        if not evidence_id or not evidence_id.strip():
-            raise ValueError("证据 ID 不能为空")
-        normalized = evidence_id.strip()
-        for evidence in (*self._evidences, *self._anomalies):
-            if evidence.evidence_id() == normalized:
-                return evidence
-        return None
-
-    def anomaly_reason(self, evidence_id: str) -> str | None:
-        """返回异常判定理由；非异常证据返回 None。"""
-        return self._anomaly_reasons.get(evidence_id)
 
     def add_hypothesis(self, hypothesis: Hypothesis) -> None:
-        """加入一条假设；假设必须基于已定位的异常证据。"""
+        """加入一条假设；假设必须基于已定位的异常证据且 ID 不重复。"""
         if hypothesis is None:
             raise ValueError("假设不能为空")
         if not any(hypothesis.is_based_on(evidence) for evidence in self._anomalies):
             raise ValueError("假设必须关联已定位的异常")
+        if any(
+            item.hypothesis_id() == hypothesis.hypothesis_id()
+            for item in self._hypotheses
+        ):
+            raise ValueError(f"假设 ID 已存在: {hypothesis.hypothesis_id()}")
         self._hypotheses.append(hypothesis)
 
     def conclude(self, end_time: datetime) -> None:

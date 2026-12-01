@@ -9,11 +9,11 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from sre_helper.diagnosis.api.metric_entry import ingest_offline_file
+from sre_helper.collectors.metrics.metric_entry import ingest_offline_file
 from sre_helper.diagnosis.application.investigation import InvestigationResult
 from sre_helper.diagnosis.domain.conclusion import Conclusion
-from sre_helper.diagnosis.infra.investigation_factory import (
-    create_investigation_orchestration_service,
+from sre_helper.evaluation.rcaeval_service_factory import (
+    create_rcaeval_investigation_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,8 @@ class CaseResult:
     repetition: str
     status: str
     root_causes: tuple[str, ...]
+    root_cause_entities: tuple[str, ...]
+    root_cause_entity_ids: tuple[str, ...]
     root_cause_hit: bool
     evidence_traceable: bool | None
     tool_calls: int
@@ -151,7 +153,7 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
             affected_object_name=identity.service,
             report_content=f"{identity.service} 出现 {identity.fault} 异常",
         )
-        service = create_investigation_orchestration_service(case_path=case_dir)
+        service = create_rcaeval_investigation_service(case_dir)
         result = await service.investigate(context_id=index, symptom=symptom)
     except Exception as error:
         logger.exception("评测 case 失败: %s", case_dir)
@@ -164,6 +166,8 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
             repetition=identity.repetition,
             status="error",
             root_causes=(),
+            root_cause_entities=(),
+            root_cause_entity_ids=(),
             root_cause_hit=False,
             evidence_traceable=None,
             tool_calls=0,
@@ -176,6 +180,12 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
 
     conclusion = result.conclusion
     root_causes = tuple(item.statement() for item in conclusion.root_causes())
+    root_cause_entities = tuple(
+        item.entity().name() for item in conclusion.root_causes()
+    )
+    root_cause_entity_ids = tuple(
+        item.entity().object_id() for item in conclusion.root_causes()
+    )
     hit = any(
         item.entity().name() == identity.service
         or item.entity().object_id() == identity.service
@@ -190,6 +200,8 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
         repetition=identity.repetition,
         status=result.context.status().value,
         root_causes=root_causes,
+        root_cause_entities=root_cause_entities,
+        root_cause_entity_ids=root_cause_entity_ids,
         root_cause_hit=hit,
         evidence_traceable=_traceability(conclusion, result),
         tool_calls=result.tool_calls,

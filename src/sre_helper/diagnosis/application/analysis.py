@@ -77,12 +77,17 @@ class AnalysisService:
             evidence.evidence_id(): evidence for evidence in known_evidence
         }
         for finding in result.anomalies:
-            context.record_anomaly(
-                evidence_by_id[finding.evidence_id], reason=finding.reason
-            )
+            evidence = evidence_by_id[finding.evidence_id]
+            if any(
+                item.evidence_id() == evidence.evidence_id()
+                for item in context.anomalies()
+            ):
+                continue
+            context.record_anomaly(evidence)
         for draft in result.hypotheses:
             context.add_hypothesis(
                 Hypothesis(
+                    hypothesis_id=context.next_hypothesis_id(),
                     statement=draft.statement,
                     source_anomaly=evidence_by_id[draft.source_anomaly_evidence_id],
                     mechanism=draft.mechanism,

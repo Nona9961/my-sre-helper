@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sre_helper.diagnosis.api.metric_adapter import adapt_metric_snapshot
-from sre_helper.diagnosis.api.metric_data import (
+from sre_helper.collectors.metrics.metric_adapter import adapt_metric_snapshot
+from sre_helper.collectors.metrics.metric_data import (
     MetricSnapshot,
     read_metric_file,
     read_metric_json,
@@ -15,7 +15,7 @@ from sre_helper.diagnosis.api.metric_data import (
 from sre_helper.diagnosis.domain.managed_object_snapshot import ManagedObjectSnapshot
 from sre_helper.diagnosis.domain.symptom import Symptom
 from sre_helper.diagnosis.domain.time_description import TimeDescription
-from sre_helper.managed_object.domain.managed_object import ManagedObjectType
+from sre_helper.shared.domain_types import ManagedObjectType
 
 
 def ingest_offline_file(

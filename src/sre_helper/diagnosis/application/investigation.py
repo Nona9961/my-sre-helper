@@ -20,7 +20,6 @@ from sre_helper.diagnosis.application.verification_contracts import (
 )
 from sre_helper.diagnosis.domain.conclusion import Conclusion
 from sre_helper.diagnosis.domain.diag_context import DiagContext
-from sre_helper.diagnosis.domain.hypothesis import Hypothesis
 from sre_helper.diagnosis.domain.symptom import Symptom
 
 logger = logging.getLogger(__name__)
@@ -123,7 +122,8 @@ class InvestigationOrchestrationService:
                 )
                 break
             result = await self._verify(
-                hypothesis,
+                context,
+                hypothesis.hypothesis_id(),
                 budget=budget,
                 started_at=started_at,
                 index=index,
@@ -223,7 +223,8 @@ class InvestigationOrchestrationService:
 
     async def _verify(
         self,
-        hypothesis: Hypothesis,
+        context: DiagContext,
+        hypothesis_id: str,
         *,
         budget: InvestigationBudget,
         started_at: float,
@@ -235,6 +236,7 @@ class InvestigationOrchestrationService:
         if remaining <= 0:
             logger.error("调查超时：验证阶段开始前已耗尽时间")
             return None
+        hypothesis = context.hypothesis(hypothesis_id)
         logger.info(
             "验证阶段开始：第 %d/%d 条假设，剩余=%.2fs，陈述=%s",
             index,
@@ -244,7 +246,9 @@ class InvestigationOrchestrationService:
         )
         try:
             result = await asyncio.wait_for(
-                self._verification_service.verify(hypothesis, budget=budget),
+                self._verification_service.verify(
+                    context, hypothesis_id, budget=budget
+                ),
                 timeout=remaining,
             )
         except TimeoutError:

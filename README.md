@@ -43,7 +43,7 @@ DEEPSEEK_MODEL=...
 import asyncio
 from pathlib import Path
 
-from sre_helper.diagnosis.api.metric_entry import ingest_offline_file
+from sre_helper.collectors.metrics.metric_entry import ingest_offline_file
 from sre_helper.diagnosis.domain.conclusion import render_brief
 from sre_helper.diagnosis.infra.investigation_factory import (
     create_investigation_orchestration_service,
@@ -79,7 +79,10 @@ pyright src
 ## 目录
 
 - `src/sre_helper/diagnosis/domain/`：诊断领域对象与状态；
-- `src/sre_helper/diagnosis/application/`：分析、假设验证与调查编排；
+- `src/sre_helper/diagnosis/application/`：入口用例、分析、假设验证与调查编排；
 - `src/sre_helper/diagnosis/infra/`：AgentScope / DeepSeek 实现与工厂；
-- `src/sre_helper/diagnosis/api/`：症状/指标入口与 HTTP 路由；
+- `src/sre_helper/diagnosis/api/`：HTTP 路由与请求/响应转换；
+- `src/sre_helper/collectors/`：采集接入适配器（指标 CSV/JSON）；
+- `src/sre_helper/evaluation/`：RCAEval 评测适配器与 runner；
+- `src/sre_helper/shared/`：跨域共享内核；
 - `datas/`：离线评测数据。

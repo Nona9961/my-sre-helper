@@ -15,7 +15,6 @@ class SignalKind(StrEnum):
     METRIC = "metric"
     LOG = "log"
     TRACE = "trace"
-    META = "meta"
 
 
 @dataclass(frozen=True)

@@ -1,16 +1,11 @@
-"""受管对象聚合与类型。"""
+"""受管对象聚合。"""
 
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Self
 
+from sre_helper.shared.domain_types import ManagedObjectType
 
-class ManagedObjectType(StrEnum):
-    """受管对象类型。"""
-
-    HOST = "host"
-    SERVICE = "service"
-    PROCESS = "process"
+__all__ = ["ManagedObject", "ManagedObjectType"]
 
 
 @dataclass(frozen=True, eq=False)
