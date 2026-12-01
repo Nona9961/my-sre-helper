@@ -12,6 +12,12 @@ from sre_helper.diagnosis.application.analysis_contracts import (
     AnalysisStatus,
 )
 from sre_helper.diagnosis.application.budget import InvestigationBudget
+from sre_helper.diagnosis.application.conclusion_contracts import (
+    ConclusionSynthesisResult,
+)
+from sre_helper.diagnosis.application.conclusion_synthesis import (
+    ConclusionSynthesisService,
+)
 from sre_helper.diagnosis.application.hypothesis_verification import (
     HypothesisVerificationService,
 )
@@ -40,6 +46,7 @@ class InvestigationResult:
     tool_calls: int = 0
     duration_seconds: float = 0.0
     shared_evidence: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    synthesis_fallback: bool = False
 
 
 class InvestigationOrchestrationService:
@@ -49,8 +56,9 @@ class InvestigationOrchestrationService:
         self,
         analysis_service: AnalysisService,
         verification_service: HypothesisVerificationService,
-        max_tool_calls: int = 35,
-        max_duration_seconds: int = 240,
+        conclusion_synthesis_service: ConclusionSynthesisService | None = None,
+        max_tool_calls: int = 45,
+        max_duration_seconds: int = 300,
         max_tokens: int = 200_000,
     ) -> None:
         """初始化调查编排服务与调查级预算上限。"""
@@ -66,6 +74,7 @@ class InvestigationOrchestrationService:
             raise ValueError("总 token 预算必须大于 0")
         self._analysis_service = analysis_service
         self._verification_service = verification_service
+        self._conclusion_synthesis_service = conclusion_synthesis_service
         self._max_tool_calls = max_tool_calls
         self._max_duration_seconds = max_duration_seconds
         self._max_tokens = max_tokens
@@ -140,13 +149,21 @@ class InvestigationOrchestrationService:
                 if hypothesis.statement() not in statements:
                     statements.append(hypothesis.statement())
 
+        synthesis_result = await self._synthesize(
+            context,
+            budget=budget,
+            started_at=started_at,
+        )
+        synthesis_fallback = synthesis_result is None
         shared_evidence = tuple(
             (evidence_id, tuple(statements))
             for evidence_id, statements in evidence_hypotheses.items()
             if len(statements) > 1
         )
         context.conclude(datetime.now(UTC))
-        conclusion = context.build_conclusion()
+        conclusion = context.build_conclusion(
+            synthesis_result.ranking if synthesis_result is not None else None
+        )
         budget_exhausted = timed_out or budget.exhausted()
         elapsed_seconds = time.monotonic() - started_at
         logger.info(
@@ -173,7 +190,34 @@ class InvestigationOrchestrationService:
             tool_calls=budget.tool_calls(),
             duration_seconds=elapsed_seconds,
             shared_evidence=shared_evidence,
+            synthesis_fallback=synthesis_fallback,
         )
+
+    async def _synthesize(
+        self,
+        context: DiagContext,
+        *,
+        budget: InvestigationBudget,
+        started_at: float,
+    ) -> ConclusionSynthesisResult | None:
+        """在全部验证后执行一次全局结论合成；失败时返回 None 走兜底。"""
+        if self._conclusion_synthesis_service is None:
+            return None
+        remaining = self._remaining_seconds(started_at)
+        if remaining <= 0 or budget.exhausted():
+            logger.warning("全局结论合成跳过：预算或时长已耗尽，使用确定性兜底")
+            return None
+        try:
+            return await asyncio.wait_for(
+                self._conclusion_synthesis_service.synthesize(context, budget=budget),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            logger.error("全局结论合成超时，使用确定性兜底")
+            return None
+        except Exception:
+            logger.exception("全局结论合成失败，使用确定性兜底")
+            return None
 
     async def _analyze(
         self,

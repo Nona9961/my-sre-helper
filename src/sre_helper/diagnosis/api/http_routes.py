@@ -18,7 +18,11 @@ from sre_helper.diagnosis.application.symptom_entry import (
     ingest_event,
     open_natural_investigation,
 )
-from sre_helper.diagnosis.domain.conclusion import Conclusion, render_brief
+from sre_helper.diagnosis.domain.conclusion import (
+    CandidateRootCause,
+    Conclusion,
+    render_brief,
+)
 from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis
@@ -107,6 +111,7 @@ class EvidenceResponse(BaseModel):
 class RootCauseResponse(BaseModel):
     """候选根因视图。"""
 
+    hypothesis_id: str
     statement: str
     entity_id: str
     entity_name: str
@@ -130,6 +135,7 @@ class ConclusionResponse(BaseModel):
 
     anomalies: list[EvidenceResponse]
     hypotheses: list[HypothesisResponse]
+    primary_root_cause: RootCauseResponse | None = None
     root_causes: list[RootCauseResponse]
     recommended_actions: list[str]
     confidence: float
@@ -152,6 +158,7 @@ class InvestigationResponse(BaseModel):
     conclusion: ConclusionResponse
     brief: str
     shared_evidence: dict[str, list[str]] = Field(default_factory=dict)
+    synthesis_fallback: bool = False
 
 
 class ClarificationResponse(BaseModel):
@@ -277,6 +284,7 @@ def _to_investigation_response(
             evidence_id: list(statements)
             for evidence_id, statements in result.shared_evidence
         },
+        synthesis_fallback=result.synthesis_fallback,
     )
 
 
@@ -301,23 +309,32 @@ def _to_conclusion_response(
     anomaly_reasons: dict[str, str] = {
         item.evidence_id: item.reason for item in analysis_result.anomalies
     }
+    primary = conclusion.primary_root_cause()
     return ConclusionResponse(
         anomalies=[_to_evidence_response(item) for item in conclusion.anomalies()],
         hypotheses=[_to_hypothesis_response(item) for item in conclusion.hypotheses()],
+        primary_root_cause=(
+            _to_root_cause_response(primary) if primary is not None else None
+        ),
         root_causes=[
-            RootCauseResponse(
-                statement=item.statement(),
-                entity_id=item.entity().object_id(),
-                entity_name=item.entity().name(),
-                confidence=item.confidence(),
-                evidence_ids=list(item.evidence_ids()),
-            )
-            for item in conclusion.root_causes()
+            _to_root_cause_response(item) for item in conclusion.root_causes()
         ],
         recommended_actions=list(conclusion.recommended_actions()),
         confidence=conclusion.confidence(),
         unresolved=[_to_hypothesis_response(item) for item in conclusion.unresolved()],
         anomaly_reasons=anomaly_reasons,
+    )
+
+
+def _to_root_cause_response(item: CandidateRootCause) -> RootCauseResponse:
+    """把候选根因值对象转换为响应视图。"""
+    return RootCauseResponse(
+        hypothesis_id=item.hypothesis_id(),
+        statement=item.statement(),
+        entity_id=item.entity().object_id(),
+        entity_name=item.entity().name(),
+        confidence=item.confidence(),
+        evidence_ids=list(item.evidence_ids()),
     )
 
 

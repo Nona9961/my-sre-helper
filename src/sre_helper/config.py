@@ -12,8 +12,8 @@ _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config.toml"
 class InvestigationConfig:
     """调查预算初值。"""
 
-    max_tool_calls: int = 35
-    max_duration_seconds: int = 240
+    max_tool_calls: int = 45
+    max_duration_seconds: int = 300
     max_tokens: int = 200_000
 
 
@@ -31,10 +31,10 @@ def load_investigation_config(path: Path | None = None) -> InvestigationConfig:
         raise ValueError("配置缺少 [investigation] 段")
     return InvestigationConfig(
         max_tool_calls=_positive_int(
-            section, "max_tool_calls", "SRE_MAX_TOOL_CALLS", 35
+            section, "max_tool_calls", "SRE_MAX_TOOL_CALLS", 45
         ),
         max_duration_seconds=_positive_int(
-            section, "max_duration_seconds", "SRE_MAX_DURATION_SECONDS", 240
+            section, "max_duration_seconds", "SRE_MAX_DURATION_SECONDS", 300
         ),
         max_tokens=_positive_int(section, "max_tokens", "SRE_MAX_TOKENS", 200_000),
     )

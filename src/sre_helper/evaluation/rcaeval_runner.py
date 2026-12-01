@@ -52,12 +52,16 @@ class CaseResult:
     root_cause_entities: tuple[str, ...]
     root_cause_entity_ids: tuple[str, ...]
     root_cause_hit: bool
+    primary_root_cause: str | None
+    primary_root_cause_entity: str | None
+    primary_root_cause_hit: bool | None
     evidence_traceable: bool | None
     tool_calls: int
     duration_seconds: float
     context_tokens: int
     total_tokens: int
     budget_exhausted: bool
+    synthesis_fallback: bool
     error: str | None = None
 
 
@@ -69,6 +73,7 @@ class EvaluationSummary:
     completed: int
     errors: int
     root_cause_hit_rate: float
+    primary_root_cause_hit_rate: float | None
     evidence_traceability_rate: float | None
     average_tool_calls: float
     average_duration_seconds: float
@@ -169,28 +174,41 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
             root_cause_entities=(),
             root_cause_entity_ids=(),
             root_cause_hit=False,
+            primary_root_cause=None,
+            primary_root_cause_entity=None,
+            primary_root_cause_hit=None,
             evidence_traceable=None,
             tool_calls=0,
             duration_seconds=0.0,
             context_tokens=0,
             total_tokens=0,
             budget_exhausted=False,
+            synthesis_fallback=False,
             error=f"{type(error).__name__}: {error}",
         )
 
     conclusion = result.conclusion
     root_causes = tuple(item.statement() for item in conclusion.root_causes())
     root_cause_entities = tuple(
-        item.entity().name() for item in conclusion.root_causes()
+        dict.fromkeys(item.entity().name() for item in conclusion.root_causes())
     )
     root_cause_entity_ids = tuple(
-        item.entity().object_id() for item in conclusion.root_causes()
+        dict.fromkeys(item.entity().object_id() for item in conclusion.root_causes())
     )
     hit = any(
         item.entity().name() == identity.service
         or item.entity().object_id() == identity.service
         for item in conclusion.root_causes()
     )
+    primary = conclusion.primary_root_cause()
+    primary_statement = primary.statement() if primary is not None else None
+    primary_entity = primary.entity().name() if primary is not None else None
+    primary_hit = None
+    if primary is not None:
+        primary_hit = (
+            primary.entity().name() == identity.service
+            or primary.entity().object_id() == identity.service
+        )
     return CaseResult(
         case=case_key,
         suite=identity.suite,
@@ -203,8 +221,12 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
         root_cause_entities=root_cause_entities,
         root_cause_entity_ids=root_cause_entity_ids,
         root_cause_hit=hit,
+        primary_root_cause=primary_statement,
+        primary_root_cause_entity=primary_entity,
+        primary_root_cause_hit=primary_hit,
         evidence_traceable=_traceability(conclusion, result),
         tool_calls=result.tool_calls,
+        synthesis_fallback=result.synthesis_fallback,
         duration_seconds=result.duration_seconds,
         context_tokens=result.context_tokens,
         total_tokens=result.total_tokens,
@@ -219,11 +241,20 @@ def summarize(results: Sequence[CaseResult]) -> EvaluationSummary:
     traceable = [
         result for result in evaluated if result.evidence_traceable is not None
     ]
+    primary_evaluated = [
+        result for result in evaluated if result.primary_root_cause_hit is not None
+    ]
     return EvaluationSummary(
         total=len(results),
         completed=sum(1 for result in results if result.status == "concluded"),
         errors=sum(1 for result in results if result.error is not None),
         root_cause_hit_rate=(hit_count / len(evaluated) if evaluated else 0.0),
+        primary_root_cause_hit_rate=(
+            sum(1 for result in primary_evaluated if result.primary_root_cause_hit)
+            / len(primary_evaluated)
+            if primary_evaluated
+            else None
+        ),
         evidence_traceability_rate=(
             sum(1 for result in traceable if result.evidence_traceable) / len(traceable)
             if traceable
@@ -252,6 +283,11 @@ def _render_markdown(summary: EvaluationSummary) -> str:
         if summary.evidence_traceability_rate is not None
         else "N/A（无候选根因）"
     )
+    primary_hit = (
+        f"{summary.primary_root_cause_hit_rate:.2%}"
+        if summary.primary_root_cause_hit_rate is not None
+        else "N/A（无主根因）"
+    )
     lines = [
         "# RCAEval 评测报告",
         "",
@@ -259,6 +295,7 @@ def _render_markdown(summary: EvaluationSummary) -> str:
         f"- 已完成：{summary.completed}",
         f"- 失败：{summary.errors}",
         f"- 根因实体命中率：{summary.root_cause_hit_rate:.2%}",
+        f"- 主根因命中率：{primary_hit}",
         f"- 证据可回溯率：{traceability}",
         f"- 平均工具调用数：{summary.average_tool_calls:.2f}",
         f"- 平均耗时：{summary.average_duration_seconds:.2f}s",

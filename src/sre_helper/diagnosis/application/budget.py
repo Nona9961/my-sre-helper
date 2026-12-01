@@ -8,8 +8,8 @@ class InvestigationBudget:
 
     def __init__(
         self,
-        max_tool_calls: int = 35,
-        max_duration_seconds: int = 240,
+        max_tool_calls: int = 45,
+        max_duration_seconds: int = 300,
         max_tokens: int = 200_000,
     ) -> None:
         if max_tool_calls <= 0:

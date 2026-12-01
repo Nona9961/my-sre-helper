@@ -6,6 +6,10 @@ from sre_helper.diagnosis.application.analysis_contracts import (
     AnalysisRequest,
     AnalysisResult,
 )
+from sre_helper.diagnosis.application.conclusion_contracts import (
+    ConclusionSynthesisRequest,
+    ConclusionSynthesisResult,
+)
 from sre_helper.diagnosis.application.verification_contracts import (
     HypothesisVerificationRequest,
     HypothesisVerificationResult,
@@ -28,6 +32,16 @@ class HypothesisVerifier(Protocol):
         self, request: HypothesisVerificationRequest
     ) -> HypothesisVerificationResult:
         """在独立会话中验证一条假设。"""
+        ...
+
+
+class ConclusionSynthesizer(Protocol):
+    """全局结论合成端口。"""
+
+    async def synthesize(
+        self, request: ConclusionSynthesisRequest
+    ) -> ConclusionSynthesisResult:
+        """综合全部假设的验证结果，返回主根因与候选排序。"""
         ...
 
 

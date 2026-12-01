@@ -66,7 +66,7 @@ class _FirstFalsificationQueryMiddleware(MiddlewareBase):
                             )
                         )
                     ],
-                    state=ToolResultState.SUCCESS,
+                    state=ToolResultState.DENIED,
                 )
                 return
             self._matched = True
@@ -104,7 +104,7 @@ class _HypothesisScopeGuard(MiddlewareBase):
             if error is not None:
                 yield ToolResponse(
                     content=[TextBlock(text=error)],
-                    state=ToolResultState.SUCCESS,
+                    state=ToolResultState.DENIED,
                 )
                 return
         async for chunk in next_handler(**input_kwargs):

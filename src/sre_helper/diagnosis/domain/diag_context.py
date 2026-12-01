@@ -2,7 +2,12 @@
 
 from datetime import datetime
 
-from sre_helper.diagnosis.domain.conclusion import CandidateRootCause, Conclusion
+from sre_helper.diagnosis.domain.conclusion import (
+    CandidateRootCause,
+    Conclusion,
+    RootCauseRank,
+    RootCauseRanking,
+)
 from sre_helper.diagnosis.domain.diag_status import DiagStatus
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis, HypothesisStatus
@@ -154,45 +159,89 @@ class DiagContext:
         self._diagnosis_time = self._diagnosis_time.end_time(end_time)
         self._status = DiagStatus.CONCLUDED
 
-    def build_conclusion(self) -> Conclusion:
-        """由已结案上下文派生结论：仅 supported 假设进入有序候选根因。"""
+    def build_conclusion(self, ranking: RootCauseRanking | None = None) -> Conclusion:
+        """由已结案上下文和全局合成排序派生结论。"""
         if self._status is not DiagStatus.CONCLUDED:
             raise ValueError("只有已结案的诊断上下文可以生成结论")
 
-        supported = [
-            (index, hypothesis)
-            for index, hypothesis in enumerate(self._hypotheses)
-            if hypothesis.status() is HypothesisStatus.SUPPORTED
-        ]
-        supported.sort(key=lambda item: (-item[1].confidence(), item[0]))
-        root_causes = tuple(
-            CandidateRootCause.create(
-                statement=hypothesis.statement(),
-                entity=hypothesis.source_anomaly().possibly_affected_entity(),
-                confidence=hypothesis.confidence(),
-                evidence_ids=hypothesis.supporting_evidence_ids(),
+        if ranking is None:
+            ranking = self._fallback_root_cause_ranking()
+
+        hypotheses_by_id = {
+            hypothesis.hypothesis_id(): hypothesis for hypothesis in self._hypotheses
+        }
+        root_causes: list[CandidateRootCause] = []
+        for rank in ranking.ranks():
+            hypothesis = hypotheses_by_id.get(rank.hypothesis_id())
+            if hypothesis is None:
+                raise ValueError(f"根因排名引用了不存在的假设: {rank.hypothesis_id()}")
+            if hypothesis.status() is not HypothesisStatus.SUPPORTED:
+                raise ValueError(
+                    f"根因排名只能引用 supported 假设: {rank.hypothesis_id()}"
+                )
+            root_causes.append(
+                CandidateRootCause.create(
+                    hypothesis_id=hypothesis.hypothesis_id(),
+                    statement=hypothesis.statement(),
+                    entity=hypothesis.source_anomaly().possibly_affected_entity(),
+                    confidence=rank.confidence(),
+                    evidence_ids=hypothesis.supporting_evidence_ids(),
+                )
             )
-            for _, hypothesis in supported
-        )
+
+        primary = None
+        if ranking.primary_hypothesis_id() is not None:
+            primary = next(
+                (
+                    item
+                    for item in root_causes
+                    if item.hypothesis_id() == ranking.primary_hypothesis_id()
+                ),
+                None,
+            )
+            if primary is None:
+                raise ValueError("主根因不在候选根因中")
+
         unresolved = tuple(
             hypothesis
             for hypothesis in self._hypotheses
             if hypothesis.status()
             in {HypothesisStatus.OPEN, HypothesisStatus.INCONCLUSIVE}
         )
-        overall_confidence = max(
-            (hypothesis.confidence() for _, hypothesis in supported), default=0.0
-        )
         recommended_actions = tuple(
-            f"核查 {hypothesis.source_anomaly().possibly_affected_entity().name()} 的 "
-            f"{hypothesis.source_anomaly().signal()} 异常并确认根因"
-            for _, hypothesis in supported
+            f"核查 {root_cause.entity().name()} 的异常并确认根因"
+            for root_cause in root_causes
         )
         return Conclusion.create(
             anomalies=self._anomalies,
             hypotheses=self._hypotheses,
             root_causes=root_causes,
+            primary_root_cause=primary,
             recommended_actions=recommended_actions,
-            confidence=overall_confidence,
+            confidence=ranking.overall_confidence(),
             unresolved=unresolved,
+        )
+
+    def _fallback_root_cause_ranking(self) -> RootCauseRanking:
+        """无全局合成结果时，按初始置信度做确定性排序。"""
+        supported = [
+            (index, hypothesis)
+            for index, hypothesis in enumerate(self._hypotheses)
+            if hypothesis.status() is HypothesisStatus.SUPPORTED
+        ]
+        supported.sort(key=lambda item: (-item[1].confidence(), item[0]))
+        ranks = tuple(
+            RootCauseRank.create(
+                hypothesis_id=hypothesis.hypothesis_id(),
+                confidence=hypothesis.confidence(),
+                rationale="确定性回退：按假设初始置信度排序",
+            )
+            for _, hypothesis in supported
+        )
+        primary = ranks[0].hypothesis_id() if ranks else None
+        overall = ranks[0].confidence() if ranks else 0.0
+        return RootCauseRanking.create(
+            primary_hypothesis_id=primary,
+            ranks=ranks,
+            overall_confidence=overall,
         )
