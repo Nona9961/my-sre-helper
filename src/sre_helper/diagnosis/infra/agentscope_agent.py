@@ -118,6 +118,8 @@ class AgentScopeDiagnosisAgent:
             )
 
         schema = AnalysisResultSchema.model_validate(reply.structured_output)
+        if request.budget is not None:
+            request.budget.record_tokens(_usage_tokens(reply.usage))
         collected_evidence = (
             session.evidence()
             if session is not None
@@ -193,6 +195,15 @@ def _to_analysis_result(
         collected_evidence=collected_evidence,
         context_tokens=context_tokens,
         raw_data_bytes=raw_data_bytes,
+    )
+
+
+def _usage_tokens(usage: object | None) -> int:
+    """返回一次模型调用的输入与输出 token 总数。"""
+    if usage is None:
+        return 0
+    return int(getattr(usage, "input_tokens", 0) or 0) + int(
+        getattr(usage, "output_tokens", 0) or 0
     )
 
 

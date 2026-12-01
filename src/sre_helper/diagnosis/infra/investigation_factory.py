@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from sre_helper.config import load_investigation_config
 from sre_helper.diagnosis.application.analysis import AnalysisService
 from sre_helper.diagnosis.application.hypothesis_verification import (
     HypothesisVerificationService,
@@ -22,8 +23,10 @@ from sre_helper.diagnosis.infra.rcaeval_tools import RCAEvalAgentToolkit
 def create_investigation_orchestration_service(
     env_path: Path | None = None,
     case_path: str | Path | None = None,
+    config_path: Path | None = None,
 ) -> InvestigationOrchestrationService:
     """创建默认调查编排服务：分析与会话验证共享同一个 DeepSeek 模型。"""
+    config = load_investigation_config(config_path)
     model = create_deepseek_chat_model(env_path)
     analysis_toolkit = RCAEvalAgentToolkit(case_path) if case_path is not None else None
     verification_toolkit = (
@@ -53,4 +56,7 @@ def create_investigation_orchestration_service(
     return InvestigationOrchestrationService(
         analysis_service=AnalysisService(analysis_agent),
         verification_service=HypothesisVerificationService(verifier),
+        max_tool_calls=config.max_tool_calls,
+        max_duration_seconds=config.max_duration_seconds,
+        max_tokens=config.max_tokens,
     )

@@ -53,14 +53,23 @@ class RCAEvalAgentToolkit:
         async def describe_case() -> dict[str, Any]:
             """查看当前 case 的系统、注入时间、标准窗口、可用信号与候选服务。"""
             self._tool_calls += 1
-            return await self._call_case("describe_case", self._case.describe_case)
+            result = await self._call_case("describe_case", self._case.describe_case)
+            self._record_meta(
+                "meta:describe_case",
+                f"{result.get('system')}，"
+                f"可用信号 {len(result.get('available_signals', []))} 项，"
+                f"候选服务 {len(result.get('candidate_services', []))} 个",
+            )
+            return result
 
         async def list_metrics(service: str | None = None) -> list[str]:
             """列出指标名；service 为空时列出全部指标。"""
             self._tool_calls += 1
-            return await self._call_case(
+            result = await self._call_case(
                 "list_metrics", self._case.list_metrics, service
             )
+            self._record_meta("meta:list_metrics", f"{len(result)} 个指标")
+            return result
 
         async def get_metric(
             name: str,
@@ -154,6 +163,21 @@ class RCAEvalAgentToolkit:
                 behavior=PermissionBehavior.ALLOW,
                 message="只读诊断工具，自动允许",
             ),
+        )
+
+    def _record_meta(self, signal: str, value: str) -> None:
+        """把元数据工具结果记录为一条 meta Evidence。"""
+        start, end = self._case_window(None, None)
+        self._record(
+            signal_kind=SignalKind.META,
+            signal=signal,
+            service=self._case_name(),
+            start=start,
+            end=end,
+            value=value,
+            deviation="元数据",
+            signature=f"meta|{signal}|{start}|{end}",
+            raw_ref=f"rcaeval://{self._case_name()}/meta?tool={quote(signal)}",
         )
 
     def _record_metric(self, name: str, result: dict[str, Any]) -> None:

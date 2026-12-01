@@ -10,7 +10,7 @@ SRE 调查代理的 Python 实现：从症状出发，按“AI 判断异常 → 
 - 假设补采：验证会话通过 AgentScope 工具按需查询 metric / log / trace，工具 Evidence 写入假设台账并计入否证查询预算（生产数据源适配器待接入）；验证会话首条工具调用强制匹配最快否证查询；
 - 初始拓面：不做独立采集编排，由 AI 在分析会话中按需调用只读工具完成；
 - 假设验证：每条假设使用独立 AgentScope 会话，输出 `supported` / `rejected` / `inconclusive`；
-- 调查编排：`created → collecting → analyzing → concluded`；调查级预算为总工具调用 ≤15、总时长 ≤120 秒，预算耗尽后在下一轮推理禁止调用工具并保留最终结构化输出，标记 `budget_exhausted`；同一轮已生成的批量工具调用可能使实际执行数超出上限 1 个批次；
+- 调查编排：`created → collecting → analyzing → concluded`；调查级预算为总工具调用 ≤35、总时长 ≤240 秒，预算耗尽后在下一轮推理禁止调用工具并保留最终结构化输出，标记 `budget_exhausted`；同一轮已生成的批量工具调用可能使实际执行数超出上限 1 个批次；
 - 结论与简报：结案后由 `DiagContext` 派生候选根因、未排除项与整体置信度，`render_brief()` 输出每条结论带 `evidence_id` 的简报；
 - 上下文体积：分析阶段记录 AgentScope 返回的输入 token 数与原始数据文件字节数之比（token/byte），并随调查结果返回。
 
@@ -23,13 +23,19 @@ cd sre_helper
 uv sync
 ```
 
-在 `sre_helper/.env` 配置以下必填项（只写名称，不写值）：
+复制 `.env.example` 为 `.env`，再填写以下必填项（只写名称，不写值）：
+
+```powershell
+Copy-Item .env.example .env
+```
 
 ```text
 DEEPSEEK_API_KEY=...
 DEEPSEEK_BASE_URL=...
 DEEPSEEK_MODEL=...
 ```
+
+调查预算初值在 `config.toml` 的 `[investigation]` 段；支持 `SRE_CONFIG_PATH` 指定其他配置文件，或 `SRE_MAX_TOOL_CALLS` / `SRE_MAX_DURATION_SECONDS` / `SRE_MAX_TOKENS` 环境变量覆盖。
 
 ## 使用示例
 

@@ -121,6 +121,10 @@ class Hypothesis:
         """该假设的证据台账。"""
         return tuple(self._evidence)
 
+    def status_changes(self) -> tuple[tuple[HypothesisStatus, str, datetime], ...]:
+        """返回状态变更审计：状态、触发证据 ID 与时间。"""
+        return tuple(self._status_changes)
+
     def supporting_evidence_ids(self) -> tuple[str, ...]:
         """该假设可引用的证据 ID：优先台账，台账为空时退回锚点异常。"""
         ids = [evidence.evidence_id() for evidence in self._evidence]

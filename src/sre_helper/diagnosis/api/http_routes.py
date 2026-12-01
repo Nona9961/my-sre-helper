@@ -112,6 +112,14 @@ class RootCauseResponse(BaseModel):
     evidence_ids: list[str]
 
 
+class StatusChangeResponse(BaseModel):
+    """假设状态变更审计记录。"""
+
+    status: str
+    evidence_id: str
+    changed_at: datetime
+
+
 class HypothesisResponse(BaseModel):
     """假设视图。"""
 
@@ -120,6 +128,7 @@ class HypothesisResponse(BaseModel):
     confidence: float
     evidence_ids: list[str]
     conclusion: str | None
+    status_changes: list[StatusChangeResponse] = Field(default_factory=list)
 
 
 class ConclusionResponse(BaseModel):
@@ -131,6 +140,7 @@ class ConclusionResponse(BaseModel):
     recommended_actions: list[str]
     confidence: float
     unresolved: list[HypothesisResponse]
+    anomaly_reasons: dict[str, str] = Field(default_factory=dict)
 
 
 class InvestigationResponse(BaseModel):
@@ -147,6 +157,7 @@ class InvestigationResponse(BaseModel):
     symptom: SymptomResponse
     conclusion: ConclusionResponse
     brief: str
+    shared_evidence: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class ClarificationResponse(BaseModel):
@@ -265,8 +276,12 @@ def _to_investigation_response(
         low_information=low_information,
         probe_attempted=probe_attempted,
         symptom=_to_symptom_response(context.symptom()),
-        conclusion=_to_conclusion_response(result.conclusion),
+        conclusion=_to_conclusion_response(result.conclusion, context),
         brief=render_brief(result.conclusion),
+        shared_evidence={
+            evidence_id: list(statements)
+            for evidence_id, statements in result.shared_evidence
+        },
     )
 
 
@@ -284,8 +299,15 @@ def _to_symptom_response(symptom: Symptom) -> SymptomResponse:
     )
 
 
-def _to_conclusion_response(conclusion: Conclusion) -> ConclusionResponse:
+def _to_conclusion_response(
+    conclusion: Conclusion, context: DiagContext
+) -> ConclusionResponse:
     """把结论值对象转换为响应视图。"""
+    anomaly_reasons: dict[str, str] = {}
+    for item in conclusion.anomalies():
+        reason = context.anomaly_reason(item.evidence_id())
+        if reason is not None:
+            anomaly_reasons[item.evidence_id()] = reason
     return ConclusionResponse(
         anomalies=[_to_evidence_response(item) for item in conclusion.anomalies()],
         hypotheses=[_to_hypothesis_response(item) for item in conclusion.hypotheses()],
@@ -302,6 +324,7 @@ def _to_conclusion_response(conclusion: Conclusion) -> ConclusionResponse:
         recommended_actions=list(conclusion.recommended_actions()),
         confidence=conclusion.confidence(),
         unresolved=[_to_hypothesis_response(item) for item in conclusion.unresolved()],
+        anomaly_reasons=anomaly_reasons,
     )
 
 
@@ -332,4 +355,12 @@ def _to_hypothesis_response(hypothesis: Hypothesis) -> HypothesisResponse:
         confidence=hypothesis.confidence(),
         evidence_ids=list(hypothesis.supporting_evidence_ids()),
         conclusion=hypothesis.conclusion(),
+        status_changes=[
+            StatusChangeResponse(
+                status=status.value,
+                evidence_id=evidence_id,
+                changed_at=changed_at,
+            )
+            for status, evidence_id, changed_at in hypothesis.status_changes()
+        ],
     )

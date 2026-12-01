@@ -37,6 +37,10 @@ class InvestigationResult:
     budget_exhausted: bool
     context_tokens: int = 0
     raw_data_bytes: int = 0
+    total_tokens: int = 0
+    tool_calls: int = 0
+    duration_seconds: float = 0.0
+    shared_evidence: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class InvestigationOrchestrationService:
@@ -46,8 +50,9 @@ class InvestigationOrchestrationService:
         self,
         analysis_service: AnalysisService,
         verification_service: HypothesisVerificationService,
-        max_tool_calls: int = 15,
-        max_duration_seconds: int = 120,
+        max_tool_calls: int = 35,
+        max_duration_seconds: int = 240,
+        max_tokens: int = 200_000,
     ) -> None:
         """初始化调查编排服务与调查级预算上限。"""
         if analysis_service is None:
@@ -58,10 +63,13 @@ class InvestigationOrchestrationService:
             raise ValueError("总工具调用预算必须大于 0")
         if max_duration_seconds <= 0:
             raise ValueError("总时长预算必须大于 0")
+        if max_tokens <= 0:
+            raise ValueError("总 token 预算必须大于 0")
         self._analysis_service = analysis_service
         self._verification_service = verification_service
         self._max_tool_calls = max_tool_calls
         self._max_duration_seconds = max_duration_seconds
+        self._max_tokens = max_tokens
 
     async def investigate(
         self,
@@ -75,13 +83,15 @@ class InvestigationOrchestrationService:
         budget = InvestigationBudget(
             max_tool_calls=self._max_tool_calls,
             max_duration_seconds=self._max_duration_seconds,
+            max_tokens=self._max_tokens,
         )
         logger.info(
-            "调查开始：context=%s，症状证据=%d，预算=%d次/%d秒",
+            "调查开始：context=%s，症状证据=%d，预算=%d次/%d秒/%d token",
             context_id,
             len(symptom.evidences()),
             self._max_tool_calls,
             self._max_duration_seconds,
+            self._max_tokens,
         )
 
         timed_out = False
@@ -101,6 +111,7 @@ class InvestigationOrchestrationService:
             )
 
         verification_results: list[HypothesisVerificationResult] = []
+        evidence_hypotheses: dict[str, list[str]] = {}
         for index, hypothesis in enumerate(context.hypotheses(), start=1):
             if timed_out or budget.exhausted():
                 logger.warning(
@@ -121,21 +132,34 @@ class InvestigationOrchestrationService:
             if result is None:
                 timed_out = True
                 break
+            for evidence in result.collected_evidence:
+                context.record_evidence(evidence)
             verification_results.append(result)
+            for evidence_id in result.evidence_ids:
+                statements = evidence_hypotheses.setdefault(evidence_id, [])
+                if hypothesis.statement() not in statements:
+                    statements.append(hypothesis.statement())
 
+        shared_evidence = tuple(
+            (evidence_id, tuple(statements))
+            for evidence_id, statements in evidence_hypotheses.items()
+            if len(statements) > 1
+        )
         context.conclude(datetime.now(UTC))
         conclusion = context.build_conclusion()
         budget_exhausted = timed_out or budget.exhausted()
+        elapsed_seconds = time.monotonic() - started_at
         logger.info(
             "调查完成：context=%s，异常=%d，假设=%d，候选根因=%d，工具调用=%d，"
-            "预算耗尽=%s，总耗时=%.2fs",
+            "token=%d，预算耗尽=%s，总耗时=%.2fs",
             context.context_id(),
             len(context.anomalies()),
             len(context.hypotheses()),
             len(conclusion.root_causes()),
             budget.tool_calls(),
+            budget.tokens_used(),
             budget_exhausted,
-            time.monotonic() - started_at,
+            elapsed_seconds,
         )
         return InvestigationResult(
             context=context,
@@ -145,6 +169,10 @@ class InvestigationOrchestrationService:
             budget_exhausted=budget_exhausted,
             context_tokens=analysis_result.context_tokens,
             raw_data_bytes=analysis_result.raw_data_bytes,
+            total_tokens=budget.tokens_used(),
+            tool_calls=budget.tool_calls(),
+            duration_seconds=elapsed_seconds,
+            shared_evidence=shared_evidence,
         )
 
     async def _analyze(

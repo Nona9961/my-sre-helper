@@ -21,6 +21,7 @@ class DiagContext:
     _hypotheses: list[Hypothesis]  # 假设集合
     _anomalies: list[Evidence]  # 已定位为异常的证据集合
     _evidences: list[Evidence]  # 本次调查已收集的测量证据
+    _anomaly_reasons: dict[str, str]  # 异常判定理由：evidence_id -> AI 给出的理由
     _diagnosis_time: (
         TimeDescription  # 诊断时间描述：创建时只有起始时间，结案后包含结束时间
     )
@@ -41,6 +42,7 @@ class DiagContext:
         self._hypotheses = []
         self._anomalies = []
         self._evidences = []
+        self._anomaly_reasons = {}
         self._diagnosis_time = TimeDescription.only_start_time(create_time)
 
     def context_id(self) -> int:
@@ -93,11 +95,32 @@ class DiagContext:
             return
         self._evidences.append(evidence)
 
-    def record_anomaly(self, evidence: Evidence) -> None:
-        """记录一条被定位闸门判定为异常的证据。"""
+    def record_anomaly(self, evidence: Evidence, reason: str = "") -> None:
+        """记录一条被定位闸门判定为异常的证据及其判定理由。"""
         if evidence is None:
             raise ValueError("异常证据不能为空")
+        if any(
+            item.evidence_id() == evidence.evidence_id() for item in self._anomalies
+        ):
+            return
         self._anomalies.append(evidence)
+        normalized_reason = reason.strip()
+        if normalized_reason:
+            self._anomaly_reasons[evidence.evidence_id()] = normalized_reason
+
+    def find_evidence(self, evidence_id: str) -> Evidence | None:
+        """按 evidence_id 在本次调查的测量与异常中回查证据。"""
+        if not evidence_id or not evidence_id.strip():
+            raise ValueError("证据 ID 不能为空")
+        normalized = evidence_id.strip()
+        for evidence in (*self._evidences, *self._anomalies):
+            if evidence.evidence_id() == normalized:
+                return evidence
+        return None
+
+    def anomaly_reason(self, evidence_id: str) -> str | None:
+        """返回异常判定理由；非异常证据返回 None。"""
+        return self._anomaly_reasons.get(evidence_id)
 
     def add_hypothesis(self, hypothesis: Hypothesis) -> None:
         """加入一条假设；假设必须基于已定位的异常证据。"""

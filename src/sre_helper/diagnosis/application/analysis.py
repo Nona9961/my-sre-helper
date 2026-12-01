@@ -77,7 +77,9 @@ class AnalysisService:
             evidence.evidence_id(): evidence for evidence in known_evidence
         }
         for finding in result.anomalies:
-            context.record_anomaly(evidence_by_id[finding.evidence_id])
+            context.record_anomaly(
+                evidence_by_id[finding.evidence_id], reason=finding.reason
+            )
         for draft in result.hypotheses:
             context.add_hypothesis(
                 Hypothesis(
@@ -129,7 +131,8 @@ class AnalysisService:
             if finding.evidence_id not in evidence_id_set:
                 raise ValueError(f"异常引用了不存在的证据: {finding.evidence_id}")
             if finding.evidence_id in anomaly_ids:
-                raise ValueError(f"异常证据重复: {finding.evidence_id}")
+                logger.warning("AI 返回重复异常证据，已忽略: %s", finding.evidence_id)
+                continue
             _require_text(finding.reason, "异常理由")
             if not 0 <= finding.confidence <= 1:
                 raise ValueError("异常置信度必须在 0 到 1 之间")

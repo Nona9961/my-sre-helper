@@ -1,0 +1,4 @@
+[investigation]
+max_tool_calls = 35
+max_duration_seconds = 240
+max_tokens = 200000
