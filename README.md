@@ -172,7 +172,7 @@ HTTP 入口的默认装配在 `main.py` 的 `_create_investigation_service()`；
 - `uv run ruff check src` 通过；
 - `uv run ruff format --check src` 通过；
 - `uv run python -m compileall -q src` 通过；
-- `pyright src` 通过；
+- `uv run pyright src` 通过；
 - `uv run python -m sre_helper.evaluation.rcaeval_runner --data-root datas --limit 3 --dry-run` 能发现 case。
 
 RCAEval 实际运行示例：
