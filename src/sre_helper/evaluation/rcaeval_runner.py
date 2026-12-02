@@ -51,6 +51,7 @@ class CaseResult:
     root_causes: tuple[str, ...]
     root_cause_entities: tuple[str, ...]
     root_cause_entity_ids: tuple[str, ...]
+    recommended_actions: tuple[str, ...]
     root_cause_hit: bool
     primary_root_cause: str | None
     primary_root_cause_entity: str | None
@@ -173,6 +174,7 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
             root_causes=(),
             root_cause_entities=(),
             root_cause_entity_ids=(),
+            recommended_actions=(),
             root_cause_hit=False,
             primary_root_cause=None,
             primary_root_cause_entity=None,
@@ -220,6 +222,7 @@ async def run_case(case_dir: Path, index: int, data_root: Path) -> CaseResult:
         root_causes=root_causes,
         root_cause_entities=root_cause_entities,
         root_cause_entity_ids=root_cause_entity_ids,
+        recommended_actions=conclusion.recommended_actions(),
         root_cause_hit=hit,
         primary_root_cause=primary_statement,
         primary_root_cause_entity=primary_entity,
@@ -302,6 +305,24 @@ def _render_markdown(summary: EvaluationSummary) -> str:
         f"- 总上下文 token：{summary.total_context_tokens}",
         f"- 总 token（含分析与验证）：{summary.total_tokens}",
     ]
+    for result in summary.results:
+        lines.extend(
+            [
+                "",
+                f"## {result.case}",
+                f"- 状态：{result.status}",
+                f"- 根因命中：{'是' if result.root_cause_hit else '否'}",
+                f"- 主根因：{result.primary_root_cause or '无'}",
+                "- 建议动作：",
+            ]
+        )
+        if result.recommended_actions:
+            lines.extend(f"  - {action}" for action in result.recommended_actions)
+        else:
+            lines.append("  - 无")
+        if result.error is not None:
+            lines.append(f"- 错误：{result.error}")
+
     failures = [result for result in summary.results if result.error is not None]
     if failures:
         lines.extend(["", "## 失败 case", ""])

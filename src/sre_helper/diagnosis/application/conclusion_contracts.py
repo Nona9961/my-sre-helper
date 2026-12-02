@@ -23,3 +23,4 @@ class ConclusionSynthesisResult:
 
     ranking: RootCauseRanking
     summary: str
+    recommended_actions: tuple[str, ...] = ()

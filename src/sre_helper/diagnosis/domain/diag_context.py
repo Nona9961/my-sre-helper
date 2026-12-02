@@ -159,8 +159,12 @@ class DiagContext:
         self._diagnosis_time = self._diagnosis_time.end_time(end_time)
         self._status = DiagStatus.CONCLUDED
 
-    def build_conclusion(self, ranking: RootCauseRanking | None = None) -> Conclusion:
-        """由已结案上下文和全局合成排序派生结论。"""
+    def build_conclusion(
+        self,
+        ranking: RootCauseRanking | None = None,
+        recommended_actions: tuple[str, ...] | None = None,
+    ) -> Conclusion:
+        """由已结案上下文、全局合成排序与 AI 建议动作派生结论。"""
         if self._status is not DiagStatus.CONCLUDED:
             raise ValueError("只有已结案的诊断上下文可以生成结论")
 
@@ -208,16 +212,24 @@ class DiagContext:
             if hypothesis.status()
             in {HypothesisStatus.OPEN, HypothesisStatus.INCONCLUSIVE}
         )
-        recommended_actions = tuple(
-            f"核查 {root_cause.entity().name()} 的异常并确认根因"
-            for root_cause in root_causes
+        action_texts = tuple(
+            action.strip()
+            for action in (recommended_actions or ())
+            if action and action.strip()
         )
+        if not action_texts:
+            action_texts = tuple(
+                f"核查 {root_cause.entity().name()} 的异常并确认根因"
+                for root_cause in root_causes
+            )
+        if not root_causes:
+            action_texts = ()
         return Conclusion.create(
             anomalies=self._anomalies,
             hypotheses=self._hypotheses,
             root_causes=root_causes,
             primary_root_cause=primary,
-            recommended_actions=recommended_actions,
+            recommended_actions=action_texts,
             confidence=ranking.overall_confidence(),
             unresolved=unresolved,
         )

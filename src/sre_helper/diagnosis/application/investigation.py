@@ -161,8 +161,15 @@ class InvestigationOrchestrationService:
             if len(statements) > 1
         )
         context.conclude(datetime.now(UTC))
+        ranking = synthesis_result.ranking if synthesis_result is not None else None
+        actions = (
+            synthesis_result.recommended_actions
+            if synthesis_result is not None
+            else None
+        )
         conclusion = context.build_conclusion(
-            synthesis_result.ranking if synthesis_result is not None else None
+            ranking,
+            recommended_actions=actions,
         )
         budget_exhausted = timed_out or budget.exhausted()
         elapsed_seconds = time.monotonic() - started_at

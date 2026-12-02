@@ -22,3 +22,4 @@ class ConclusionSynthesisSchema(BaseModel):
     ranked_hypotheses: list[RankedHypothesisSchema] = Field(default_factory=list)
     overall_confidence: float = Field(ge=0, le=1)
     summary: str = Field(min_length=1)
+    recommended_actions: list[str] = Field(default_factory=list, max_length=3)

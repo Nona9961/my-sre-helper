@@ -85,7 +85,11 @@ class AgentScopeConclusionSynthesizer:
             ),
             overall_confidence=schema.overall_confidence,
         )
-        return ConclusionSynthesisResult(ranking=ranking, summary=schema.summary)
+        return ConclusionSynthesisResult(
+            ranking=ranking,
+            summary=schema.summary,
+            recommended_actions=tuple(schema.recommended_actions),
+        )
 
 
 def _usage_tokens(usage: object | None) -> int:
