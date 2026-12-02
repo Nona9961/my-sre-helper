@@ -31,6 +31,8 @@ from sre_helper.diagnosis.domain.time_description import TimeDescription
 from sre_helper.shared.domain_types import ManagedObjectType
 
 router = APIRouter(tags=["诊断入口"])
+# 注意：context_id 为进程内计数，Core 不做持久化；重启或多 worker 会重置/各自计数。
+# 如有需要请自行修改
 _context_ids = itertools.count(1)
 
 
@@ -204,6 +206,8 @@ async def create_natural_investigation(
     return _to_investigation_response(result)
 
 
+# 注意：Core 不校验 endpoint 目标，不做 SSRF 防护；若该入口暴露给非可信调用方，
+# 部署方需在网关/网络层限制可探测地址范围或自行加固。
 @router.post("/events", response_model=InvestigationResponse)
 async def ingest_event_route(
     payload: dict[str, Any],

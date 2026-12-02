@@ -26,6 +26,7 @@ def _create_investigation_service() -> InvestigationOrchestrationService:
     return create_investigation_orchestration_service()
 
 
+# Core 不提供 HTTP 鉴权；对外部署时需由外层网关或反向代理完成认证与访问控制。
 app = FastAPI(title="SRE AGENT", version="0.1.0", description="SRE 诊断代理服务")
 app.include_router(diagnosis_router)
 app.state.investigation_service_factory = _create_investigation_service

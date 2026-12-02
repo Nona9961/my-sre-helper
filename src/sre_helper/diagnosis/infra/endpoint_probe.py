@@ -68,5 +68,6 @@ class HttpEndpointProbe(LowInformationProbe):
 
     def _fetch_status(self, target: str) -> int:
         """在线程中执行阻塞的 HTTP GET，返回状态码。"""
+        # 注意：target 由事件输入提供；Core 不做目标校验/白名单，部署方需自行限制。
         with urlopen(target, timeout=self._timeout_seconds) as response:
             return int(response.status)
