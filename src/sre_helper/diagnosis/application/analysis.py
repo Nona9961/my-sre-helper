@@ -13,6 +13,7 @@ from sre_helper.diagnosis.domain.diag_context import DiagContext
 from sre_helper.diagnosis.domain.evidence import Evidence
 from sre_helper.diagnosis.domain.falsification_query import FalsificationQuery
 from sre_helper.diagnosis.domain.hypothesis import Hypothesis
+from sre_helper.diagnosis.domain.symptom import Symptom
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class AnalysisService:
 
         symptom = context.symptom()
         input_evidence = _unique_evidence(symptom.evidences())
-        anchor = _select_anchor(input_evidence, anchor_evidence_id)
+        anchor = _select_anchor(input_evidence, anchor_evidence_id, symptom)
         request = AnalysisRequest(
             symptom=symptom,
             evidence=input_evidence,
@@ -177,9 +178,11 @@ def _parse_falsification_query(raw: str) -> FalsificationQuery | None:
 
 
 def _select_anchor(
-    evidence: tuple[Evidence, ...], anchor_evidence_id: str | None
+    evidence: tuple[Evidence, ...],
+    anchor_evidence_id: str | None,
+    symptom: Symptom | None = None,
 ) -> Evidence | None:
-    """选择分析锚点；未指定时单证据直接使用，多证据取第一条。"""
+    """选择分析锚点：显式指定优先，其次匹配症状实体，最后退回第一条。"""
     if anchor_evidence_id is not None:
         for item in evidence:
             if item.evidence_id() == anchor_evidence_id:
@@ -187,6 +190,16 @@ def _select_anchor(
         raise ValueError(f"锚点证据不存在: {anchor_evidence_id}")
     if not evidence:
         return None
+    if symptom is not None:
+        entity = symptom.managed_object_snapshot()
+        for item in evidence:
+            candidate = item.possibly_affected_entity()
+            if (
+                candidate.object_id() == entity.object_id()
+                or candidate.name() == entity.name()
+            ):
+                return item
+        logger.warning("未找到症状实体对应的证据，默认使用第一条证据")
     if len(evidence) > 1:
         logger.warning("未指定锚点指标，默认使用第一条证据")
     return next(iter(evidence), None)
